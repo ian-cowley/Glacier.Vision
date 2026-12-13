@@ -17,6 +17,8 @@
     <Company>Glacier Software</Company>
     <Description>Pure C# .NET 10 SIMD-accelerated classical Computer Vision engine with zero-allocation Span/ArrayPool buffers, filtering, edge detection, morphology, feature descriptors, geometry warps, optical flow, and codecs.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/ian-cowley/Glacier.Vision</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
   </PropertyGroup>
 
   <ItemGroup>
