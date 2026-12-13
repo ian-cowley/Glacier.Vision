@@ -37,18 +37,21 @@
 `Glacier.Vision` operates between raw pixel sources (BMP/PPM files, PNG/JPEG streams via `Glacier.Graphics`, or procedural patterns) and downstream consumers (robotics control loops, analytics pipelines, or `Glacier Vision Studio`).
 
 ```mermaid
-%%{init: {'theme': 'dark', 'themeVariables': { 'darkMode': true }}}%%
+%%{init: {'theme': 'base', 'themeVariables': {
+  'background': '#0f1014',
+  'primaryColor': '#181a20',
+  'primaryTextColor': '#e5e7eb',
+  'primaryBorderColor': '#06b6d4',
+  'lineColor': '#8b93a3',
+  'secondaryColor': '#131419',
+  'tertiaryColor': '#1e2028',
+  'fontFamily': 'Inter, Segoe UI, sans-serif'
+}}}%%
 flowchart TD
     User["Vision Engineer / Application"] -->|Passes Frames & Parameters| Vision["Glacier.Vision\n(SIMD Classical CV Engine)"]
     Studio["Glacier.Vision.App\n(Photino.Blazor Desktop UI)"] -->|Executes Interactive Pipelines| Vision
     Vision -->|Encodes / Decodes PNG & JPEG| Graphics["Glacier.Graphics\n(Pure C# Codecs)"]
     Vision -->|Executes Vector Kernels| CPU["Host CPU SIMD Units\n(AVX-512 / AVX2 / Neon)"]
-
-    style Vision fill:#1f6feb,stroke:#58a6ff,stroke-width:2px,color:#ffffff
-    style Studio fill:#1f6feb,stroke:#58a6ff,stroke-width:2px,color:#ffffff
-    style Graphics fill:#238636,stroke:#3fb950,stroke-width:2px,color:#ffffff
-    style CPU fill:#8957e5,stroke:#bc8cff,stroke-width:2px,color:#ffffff
-    style User fill:#30363d,stroke:#8b949e,stroke-width:2px,color:#ffffff
 ```
 
 ---
@@ -65,7 +68,16 @@ flowchart TD
 ## 5. Building Block View
 
 ```mermaid
-%%{init: {'theme': 'dark', 'themeVariables': { 'darkMode': true }}}%%
+%%{init: {'theme': 'base', 'themeVariables': {
+  'background': '#0f1014',
+  'primaryColor': '#181a20',
+  'primaryTextColor': '#e5e7eb',
+  'primaryBorderColor': '#06b6d4',
+  'lineColor': '#8b93a3',
+  'secondaryColor': '#131419',
+  'tertiaryColor': '#1e2028',
+  'fontFamily': 'Inter, Segoe UI, sans-serif'
+}}}%%
 flowchart TD
     subgraph GV["Glacier.Vision Container (Level 2)"]
         Core["Core\n(ImageBuffer<T>, ImageView<T>)"]
@@ -80,12 +92,6 @@ flowchart TD
     Core -->|Supplies Views| Spatial
     Spatial -->|Supplies Gradients & Masks| HighLevel
     Color -->|Supplies Gray8 Views| Spatial
-
-    style Core fill:#238636,stroke:#3fb950,color:#ffffff
-    style Color fill:#1f6feb,stroke:#58a6ff,color:#ffffff
-    style Spatial fill:#1f6feb,stroke:#58a6ff,color:#ffffff
-    style HighLevel fill:#1f6feb,stroke:#58a6ff,color:#ffffff
-    style Io fill:#238636,stroke:#3fb950,color:#ffffff
 ```
 
 Level 3 component decomposition maps each namespace to a static stateless kernel class operating purely on `ReadOnlyImageView<T>` and `ImageView<T>`:
@@ -105,6 +111,16 @@ Level 3 component decomposition maps each namespace to a static stateless kernel
 Level 4 memory layout for `ImageBuffer<T>` and `Descriptor256`:
 
 ```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {
+  'background': '#0f1014',
+  'primaryColor': '#181a20',
+  'primaryTextColor': '#e5e7eb',
+  'primaryBorderColor': '#06b6d4',
+  'lineColor': '#8b93a3',
+  'secondaryColor': '#131419',
+  'tertiaryColor': '#1e2028',
+  'fontFamily': 'Inter, Segoe UI, sans-serif'
+}}}%%
 classDiagram
     direction TB
     class Descriptor256 {
@@ -121,7 +137,16 @@ classDiagram
 ## 6. Runtime View
 
 ```mermaid
-%%{init: {'theme': 'dark', 'themeVariables': { 'darkMode': true }}}%%
+%%{init: {'theme': 'base', 'themeVariables': {
+  'background': '#0f1014',
+  'primaryColor': '#181a20',
+  'primaryTextColor': '#e5e7eb',
+  'primaryBorderColor': '#06b6d4',
+  'lineColor': '#8b93a3',
+  'secondaryColor': '#131419',
+  'tertiaryColor': '#1e2028',
+  'fontFamily': 'Inter, Segoe UI, sans-serif'
+}}}%%
 sequenceDiagram
     participant UI as VisionWorkbenchService
     participant Pool as ArrayPool<T>.Shared

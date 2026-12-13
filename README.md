@@ -7,23 +7,24 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-0891b2.svg)](LICENSE)
 [![.NET 10+](https://img.shields.io/badge/.NET-10%2B-512bd4.svg)](https://dotnet.microsoft.com/)
 [![Native AOT](https://img.shields.io/badge/Native%20AOT-Ready-brightgreen.svg)](https://learn.microsoft.com/dotnet/core/deploying/native-aot/)
+[![Website](https://img.shields.io/badge/Website-glaciersoftware.dev-06b6d4.svg)](https://glaciersoftware.dev/)
+[![Glacier Ecosystem](https://img.shields.io/badge/Glacier-Ecosystem-0891b2.svg)](https://github.com/ian-cowley/Glacier.Ecosystem)
 
-Pure C# .NET 10 classical Computer Vision engine and Photino.Blazor desktop workbench (`Glacier Vision Studio`).
+`Glacier.Vision` is a pure C# classical Computer Vision library and Photino.Blazor desktop workbench (`Glacier Vision Studio`) for .NET 10+. It replaces native C++ OpenCV wrappers (`cv2` / `OpenCvSharp`) with managed SIMD image filters, edge detectors, morphology, feature matching, geometric warps, and optical flow.
 
-## Overview
+Hot-path operators process contiguous `Span<T>` views (`ImageView<T>` / `ReadOnlyImageView<T>`) over 64-byte stride-aligned `ArrayPool<T>` buffers (`ImageBuffer<T>`), dispatching across `Vector512<T>`, `Vector256<T>`, and `Vector128<T>` with `0 B` steady-state heap allocations and Native AOT compatibility (`IsAotCompatible=true`).
 
-`Glacier.Vision` delivers SIMD-accelerated image processing, edge detection, morphology, feature matching, geometric warps, and optical flow in pure managed C#. Every hot-path operator processes contiguous `Span<T>` and `ArrayPool<T>`-backed `ImageBuffer<T>` memory with zero steady-state heap allocations.
-
-- **Target Framework:** `.NET 10` (`net10.0`), Native AOT compatible (`IsAotCompatible = true`).
-- **SIMD Vectorization:** Hardware intrinsics across `Vector512<T>`, `Vector256<T>`, and `Vector128<T>` with portable scalar tails.
-- **Zero Third-Party Bloat:** Zero external NuGet dependencies in `Glacier.Vision`; optional PNG/JPEG interop bridges to `Glacier.Graphics`.
-- **Desktop Workbench:** `Glacier.Vision.App` provides an interactive Photino.Blazor pipeline studio with live split/side-by-side/overlay inspection and real-time allocation telemetry.
+![Glacier.Vision Overview](assets/overview.jpg)
 
 ## Quick Start
 
-1. Reference `Glacier.Vision` in your `.NET 10` project.
-2. Allocate reusable `ImageBuffer<Rgb24>` and `ImageBuffer<Gray8>` buffers.
-3. Pass `ReadOnlyImageView<T>` and `ImageView<T>` spans to any SIMD operator.
+Install from NuGet:
+
+```bash
+dotnet add package Glacier.Vision
+```
+
+Convert a frame to grayscale, smooth with Gaussian blur, detect Canny edges, and encode PNG:
 
 ```csharp
 using Glacier.Vision.Color;
@@ -44,28 +45,59 @@ EdgeDetectors.Canny(blurred.AsReadOnlyView(), edges.AsView(), lowThreshold: 45f,
 byte[] pngBytes = ImageCodecBridge.EncodePng(edges.AsReadOnlyView());
 ```
 
-## Capabilities
+Or launch `Glacier Vision Studio` from a local clone:
+
+```bash
+dotnet run --project src/Glacier.Vision.App/Glacier.Vision.App.csproj -c Release
+```
+
+## Key Capabilities
 
 | Module | Operators | Memory Behavior |
 | :--- | :--- | :--- |
-| **Core** | `ImageBuffer<T>`, `ImageView<T>`, `ReadOnlyImageView<T>`, ROI slicing | `ArrayPool<T>` pooled, 64-byte stride aligned |
-| **Color** | BT.601 `Rgb24`/`Rgba32` to `Gray8`, `HsvF`, CIE `LabF` | `0 B` steady-state heap allocation |
-| **Filters** | Separable `GaussianBlur`, `BoxBlur`, `MedianFilter`, `BilateralFilter`, `Convolve2D`, `UnsharpMask` | `0 B` steady-state (`GaussianBlur`, `BoxBlur`) |
-| **Edges** | `Sobel`, `Scharr`, `Laplacian`, 4-stage `Canny` | `0 B` steady-state (`Sobel`) |
-| **Threshold** | `Binary`, `Otsu`, `AdaptiveMean`, `AdaptiveGaussian` | `0 B` steady-state (`Binary`) |
-| **Morphology** | `Erode`, `Dilate`, `Open`, `Close`, `MorphGradient`, `TopHat`, `BlackHat` | `0 B` steady-state (`Box` shape) |
-| **Features** | `ConnectedComponents`, `FindContours`, `HarrisCorners`, `Fast9Corners`, `ExtractOrbFeatures`, `MatchDescriptorsHamming` | Stack/pooled Union-Find & 256-bit `PopCount` |
-| **Geometry** | `Resize`, `Rotate`, `WarpAffine`, `WarpPerspective`, `FindHomography`, `MatchTemplate` | Zero-copy view resampling |
-| **Motion** | `FrameDifferenceMotionMask`, pyramidal `LucasKanadeSparse` | `0 B` steady-state (`FrameDifferenceMotionMask`) |
-| **Enhance** | `ComputeHistogram`, `EqualizeHistogram`, bilinear `Clahe` | Stack histogram & pooled tile LUTs |
-| **I/O** | Built-in BMP/PPM/PGM, PNG/JPEG via `Glacier.Graphics`, 5 procedural test patterns | Unified `DecodeAuto` dispatch |
+| **Core & I/O** | `ImageBuffer<T>`, `ImageView<T>`, ROI `Slice`, BMP/PPM/PGM, PNG/JPEG via `Glacier.Graphics` | `ArrayPool<T>` pooled, 64-byte stride aligned |
+| **Color & Enhance** | BT.601 `Rgb24`/`Rgba32` to `Gray8`, `HsvF`, CIE `LabF`, histogram equalization, `Clahe` | `0 B` steady-state heap allocation |
+| **Filters & Edges** | Separable `GaussianBlur`, `BoxBlur`, `MedianFilter`, `BilateralFilter`, `Sobel`, `Scharr`, 4-stage `Canny` | `0 B` steady-state (`GaussianBlur`, `BoxBlur`, `Sobel`) |
+| **Threshold & Morphology** | `Binary`, `Otsu`, `AdaptiveMean`, `Erode`, `Dilate`, `Open`, `Close`, `TopHat`, `BlackHat` | `0 B` steady-state (`Binary`, `Box` morphology) |
+| **Features, Geometry & Motion** | `ConnectedComponents`, `FindContours`, `Fast9Corners`, `ExtractOrbFeatures`, `FindHomography`, `LucasKanadeSparse` | Stack/pooled Union-Find & 256-bit `PopCount` |
 
-## Documentation Suite
+## Benchmarks
 
-- [Architecture Blueprint (`ARCHITECTURE.md`)](ARCHITECTURE.md)
-- [Usage & Integration Recipes (`USAGE.md`)](USAGE.md)
-- [Hardware Benchmarks (`BENCHMARKS.md`)](BENCHMARKS.md)
-- [Tutorial: Getting Started](docs/tutorials/01_getting_started.md)
-- [How-To: Zero-Allocation Pipelines](docs/how-to/custom_pipeline_zero_alloc.md)
-- [API Reference](docs/reference/api_surface.md)
-- [Explanation: Design Rationale](docs/explanation/architecture_rationale.md)
+Measured in `Release` on Windows 11 (`.NET 10.0.16`, `Vector512=True`, 24 logical processors):
+
+| Operator | VGA (`640x480`) | Full HD (`1920x1080`) | Steady-State Alloc |
+| :--- | ---: | ---: | ---: |
+| `Rgb24ToGray8` (SIMD) | `0.096 ms` (`10,410 FPS`) | `0.609 ms` (`1,642 FPS`) | **`0 B/op`** |
+| `GaussianBlur` ($\sigma=1.4$) | `0.606 ms` (`1,649 FPS`) | `3.742 ms` (`267 FPS`) | **`0 B/op`** |
+| `Sobel` (SIMD) | `0.191 ms` (`5,241 FPS`) | `1.258 ms` (`795 FPS`) | **`0 B/op`** |
+| `Canny` (4-stage) | `3.416 ms` (`293 FPS`) | `21.898 ms` (`46 FPS`) | **`0 B/op`** |
+| `BinaryThreshold` (SIMD) | `0.006 ms` (`178,221 FPS`) | `0.047 ms` (`21,435 FPS`) | **`0 B/op`** |
+
+Reproduce with `dotnet run --project benchmarks/Glacier.Vision.Benchmarks/Glacier.Vision.Benchmarks.csproj -c Release`, and see [BENCHMARKS.md](BENCHMARKS.md) for all 12 operators.
+
+## Go Deeper
+
+- [Tutorial: Getting Started](docs/tutorials/01_getting_started.md) — build a grayscale + Canny edge pipeline in pure C#
+- [Usage & Integration Recipes](USAGE.md) — end-to-end recipes and `Glacier Vision Studio` guide
+- [How-To: Zero-Allocation Pipelines](docs/how-to/custom_pipeline_zero_alloc.md) — remove per-frame GC allocations
+- [Architecture Blueprint](ARCHITECTURE.md) — Arc42 specification (`DMC-GLACIER-VISION-040-001`)
+- [API Reference](docs/reference/api_surface.md) and [Architecture Rationale](docs/explanation/architecture_rationale.md)
+
+## Part of the Glacier Ecosystem
+
+`Glacier.Vision` connects classical image processing into the [Glacier Ecosystem](https://github.com/ian-cowley/Glacier.Ecosystem) using shared managed buffers and zero-copy views:
+
+- [Glacier.Graphics](https://github.com/ian-cowley/Glacier.Graphics) — pure managed PNG and JPEG codecs bridged by `ImageCodecBridge`
+- [Glacier.Onnx](https://github.com/ian-cowley/Glacier.Onnx) — INT8/FP32 vision model inference (`MobileNet`, `SqueezeNet`)
+- [Glacier.Media](https://github.com/ian-cowley/Glacier.Media) — generative audio, image, and video pipelines
+- [Glacier.Plot](https://github.com/ian-cowley/Glacier.Plot) — high-FPS 2D plotting for histograms and feature telemetry
+
+## Credits & Support
+
+Created by **Ian Cowley** — **[Glacier Software](https://glaciersoftware.dev/)** · MIT License ([LICENSE](LICENSE))  
+Developed with Antigravity (Google DeepMind) and Claude.
+
+- **Website & Docs:** [glaciersoftware.dev](https://glaciersoftware.dev/)
+- **All Repositories:** [github.com/ian-cowley](https://github.com/ian-cowley)
+- **GitHub Sponsors:** [github.com/sponsors/ian-cowley](https://github.com/sponsors/ian-cowley)
+- **Buy Me a Coffee:** [buymeacoffee.com/glaciersoftware](https://buymeacoffee.com/glaciersoftware)

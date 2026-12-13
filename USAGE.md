@@ -77,5 +77,5 @@ DescriptorMatch[] matches = FeatureDetectors.MatchDescriptorsHamming(descA, desc
 Run the desktop workbench directly from the repository root:
 
 ```powershell
-dotnet run --project Glacier.Vision\src\Glacier.Vision.App\Glacier.Vision.App.csproj -c Release
+dotnet run --project src\Glacier.Vision.App\Glacier.Vision.App.csproj -c Release
 ```

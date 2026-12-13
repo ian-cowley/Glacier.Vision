@@ -10,13 +10,13 @@ All numbers below reflect direct Release measurements on this host using `Glacie
 - **Reproduction Command:**
 
 ```powershell
-dotnet run --project Glacier.Vision\benchmarks\Glacier.Vision.Benchmarks\Glacier.Vision.Benchmarks.csproj -c Release --no-build
+dotnet run --project benchmarks\Glacier.Vision.Benchmarks\Glacier.Vision.Benchmarks.csproj -c Release --no-build
 ```
 
 For full BenchmarkDotNet statistical runs, pass `--bdn` after `--`:
 
 ```powershell
-dotnet run --project Glacier.Vision\benchmarks\Glacier.Vision.Benchmarks\Glacier.Vision.Benchmarks.csproj -c Release --no-build -- --bdn --filter *
+dotnet run --project benchmarks\Glacier.Vision.Benchmarks\Glacier.Vision.Benchmarks.csproj -c Release --no-build -- --bdn --filter *
 ```
 
 ## VGA (`640x480`, 100 iterations after warmup)
