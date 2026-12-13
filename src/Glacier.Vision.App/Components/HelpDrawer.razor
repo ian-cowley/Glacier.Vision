@@ -1,0 +1,124 @@
+@using Glacier.Vision.App.Services
+
+@if (IsOpen)
+{
+    <div class="gv-drawer-backdrop" data-testid="help-drawer-backdrop" @onclick="OnClose">
+        <aside class="gv-drawer"
+               role="dialog"
+               aria-modal="true"
+               aria-label="Glacier Vision Studio Help and Algorithm Reference"
+               data-testid="help-drawer"
+               @onclick:stopPropagation="true">
+            <div class="gv-drawer-header">
+                <h2>Glacier Vision Studio · Help &amp; Algorithm Reference</h2>
+                <button type="button" class="gv-icon-btn" data-testid="help-close-btn" aria-label="Close help drawer" @onclick="OnClose">Esc · Close</button>
+            </div>
+
+            <div class="gv-drawer-body">
+                <div>
+                    <input type="search"
+                           class="gv-input"
+                           data-testid="help-search-input"
+                           aria-label="Search algorithms and documentation"
+                           placeholder="Search algorithms, filters, edge detectors, optical flow..."
+                           @bind="_searchQuery"
+                           @bind:event="oninput" />
+                </div>
+
+                <div class="gv-algo-card">
+                    <div class="gv-algo-head">
+                        <span class="gv-algo-name">Quick Start Guide</span>
+                        <span class="gv-algo-cat">3-Step Workflow</span>
+                    </div>
+                    <ol style="margin: 4px 0 0 18px; padding: 0; color: var(--text-secondary); line-height: 1.5;">
+                        <li>Select a procedural test scene or upload a BMP, PPM/PGM, PNG, or JPEG file.</li>
+                        <li>Pick a 1-click Starter Pipeline below or compose stages in the Pipeline Builder.</li>
+                        <li>Switch between Split, Side-by-Side, and Overlay views to inspect telemetry and features.</li>
+                    </ol>
+                </div>
+
+                <div>
+                    <div class="gv-section-header" style="margin-bottom: 8px;">
+                        <span>1-Click Starter Pipelines</span>
+                    </div>
+                    <div class="gv-preset-list">
+                        @foreach (var preset in Workbench.StarterPresets)
+                        {
+                            <button type="button"
+                                    class="gv-preset-btn"
+                                    data-testid="help-preset-@preset.Id"
+                                    @onclick="() => ApplyPresetAndClose(preset.Id)">
+                                <span class="gv-preset-name">@preset.Name</span>
+                                <span class="gv-preset-desc">@preset.Description</span>
+                            </button>
+                        }
+                    </div>
+                </div>
+
+                <div>
+                    <div class="gv-section-header" style="margin-bottom: 8px;">
+                        <span>Algorithm Reference (@FilteredAlgorithms.Count())</span>
+                    </div>
+                    <div style="display: flex; flex-direction: column; gap: 8px;">
+                        @foreach (var algo in FilteredAlgorithms)
+                        {
+                            <div class="gv-algo-card" data-testid="help-algo-@algo.Id">
+                                <div class="gv-algo-head">
+                                    <span class="gv-algo-name">@algo.Name</span>
+                                    <span class="gv-algo-cat">@algo.Category</span>
+                                </div>
+                                <div style="font-size: 12px; color: var(--text-primary);">@algo.Summary</div>
+                                <div style="font-family: var(--font-mono); font-size: 11px; color: var(--accent-text);">@algo.ParameterRanges</div>
+                                <div style="font-size: 11px; color: var(--text-muted);">Complexity: @algo.Complexity · Use: @algo.RecommendedUseCase</div>
+                            </div>
+                        }
+                    </div>
+                </div>
+
+                <div>
+                    <div class="gv-section-header" style="margin-bottom: 8px;">
+                        <span>Keyboard Shortcuts</span>
+                    </div>
+                    <table class="gv-kbd-table" data-testid="help-shortcuts-table">
+                        <thead>
+                            <tr>
+                                <th>Shortcut</th>
+                                <th>Action</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr><td><span class="gv-kbd">F1</span> or <span class="gv-kbd">?</span></td><td>Toggle Help &amp; Algorithm Reference Drawer</td></tr>
+                            <tr><td><span class="gv-kbd">Ctrl+D</span> or <span class="gv-kbd">T</span></td><td>Toggle Dark / Light Theme</td></tr>
+                            <tr><td><span class="gv-kbd">1</span> / <span class="gv-kbd">2</span> / <span class="gv-kbd">3</span></td><td>Switch Split / Side-by-Side / Overlay Canvas Mode</td></tr>
+                            <tr><td><span class="gv-kbd">Esc</span></td><td>Close Help Drawer</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </aside>
+    </div>
+}
+
+@code {
+    [Parameter] public bool IsOpen { get; set; }
+    [Parameter] public required VisionWorkbenchService Workbench { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<string> OnApplyPreset { get; set; }
+
+    private string _searchQuery = string.Empty;
+
+    private IEnumerable<AlgorithmDocEntry> FilteredAlgorithms =>
+        string.IsNullOrWhiteSpace(_searchQuery)
+            ? Workbench.AlgorithmCatalog
+            : Workbench.AlgorithmCatalog.Where(a =>
+                a.Name.Contains(_searchQuery, StringComparison.OrdinalIgnoreCase) ||
+                a.Category.Contains(_searchQuery, StringComparison.OrdinalIgnoreCase) ||
+                a.Summary.Contains(_searchQuery, StringComparison.OrdinalIgnoreCase) ||
+                a.RecommendedUseCase.Contains(_searchQuery, StringComparison.OrdinalIgnoreCase));
+
+    private async Task ApplyPresetAndClose(string presetId)
+    {
+        await OnApplyPreset.InvokeAsync(presetId);
+        await OnClose.InvokeAsync();
+    }
+}

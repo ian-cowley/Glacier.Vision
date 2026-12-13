@@ -1,0 +1,447 @@
+@using System.Globalization
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.JSInterop
+@using Glacier.Vision.App.Components.Shared
+@using Glacier.Vision.App.Services
+@inject VisionWorkbenchService Workbench
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+<div class="gv-shell" data-theme="@Workbench.ThemeMode" data-testid="vision-shell">
+    <header class="gv-hud">
+        <div class="gv-brand">
+            <div class="gv-brand-mark">
+                <GlacierBrandMark SizePx="18" Decorative="true" />
+            </div>
+            <span class="gv-brand-title">Glacier Vision Studio</span>
+            <span class="gv-brand-sub">.NET 10 SIMD</span>
+        </div>
+
+        <div class="gv-telemetry-bar" data-testid="hud-telemetry">
+            <span class="gv-telemetry-pill" data-testid="hud-total-ms">
+                Total <strong>@Result.TotalMs.ToString("F2", CultureInfo.InvariantCulture) ms</strong>
+            </span>
+            <span class="gv-telemetry-pill @(Result.SteadyStateBytes == 0 ? "zero-alloc" : "")" data-testid="hud-steady-bytes">
+                Steady-State <strong>@Result.SteadyStateBytes B</strong>
+            </span>
+            <span class="gv-telemetry-pill" data-testid="hud-dimensions">
+                Frame <strong>@(Result.Width)x@(Result.Height)</strong>
+            </span>
+            <span class="gv-telemetry-pill" data-testid="hud-stage-count">
+                Stages <strong>@Workbench.Stages.Count(s => s.Enabled)/@Workbench.Stages.Count</strong>
+            </span>
+        </div>
+
+        <div class="gv-hud-actions">
+            <div class="gv-segmented" role="group" aria-label="Canvas View Mode">
+                <button type="button"
+                        class="gv-seg-btn @(Workbench.ViewMode == CanvasViewMode.Split ? "active" : "")"
+                        data-testid="view-split-btn"
+                        @onclick="() => SetViewMode(CanvasViewMode.Split)">Split</button>
+                <button type="button"
+                        class="gv-seg-btn @(Workbench.ViewMode == CanvasViewMode.SideBySide ? "active" : "")"
+                        data-testid="view-side-btn"
+                        @onclick="() => SetViewMode(CanvasViewMode.SideBySide)">Side-by-Side</button>
+                <button type="button"
+                        class="gv-seg-btn @(Workbench.ViewMode == CanvasViewMode.Overlay ? "active" : "")"
+                        data-testid="view-overlay-btn"
+                        @onclick="() => SetViewMode(CanvasViewMode.Overlay)">Overlay</button>
+            </div>
+
+            <button type="button"
+                    class="gv-icon-btn"
+                    data-testid="theme-toggle-btn"
+                    aria-label="Toggle dark and light theme"
+                    title="Toggle Dark / Light Theme (Ctrl+D / T)"
+                    @onclick="ToggleThemeAsync">
+                @(Workbench.ThemeMode == "dark" ? "Light" : "Dark")
+            </button>
+
+            <button type="button"
+                    class="gv-icon-btn"
+                    data-testid="help-toggle-btn"
+                    aria-label="Open help and algorithm reference"
+                    title="Help & Algorithm Reference (F1 / ?)"
+                    @onclick="ToggleHelp">
+                ? Help
+            </button>
+        </div>
+    </header>
+
+    <div class="gv-workspace">
+        <aside class="gv-sidebar">
+            <section class="gv-section">
+                <div class="gv-section-header">
+                    <span>Input Source</span>
+                    <span style="font-family: var(--font-mono); font-size: 10px; color: var(--accent-text);">@Workbench.ActiveSceneLabel</span>
+                </div>
+                <div class="gv-scene-grid">
+                    <button type="button"
+                            class="gv-btn @(Workbench.ActiveScene == ProceduralSceneKind.SyntheticScene ? "active" : "")"
+                            data-testid="scene-synthetic"
+                            @onclick="() => SelectScene(ProceduralSceneKind.SyntheticScene)">Synthetic Scene</button>
+                    <button type="button"
+                            class="gv-btn @(Workbench.ActiveScene == ProceduralSceneKind.GeometricShapes ? "active" : "")"
+                            data-testid="scene-shapes"
+                            @onclick="() => SelectScene(ProceduralSceneKind.GeometricShapes)">Shapes</button>
+                    <button type="button"
+                            class="gv-btn @(Workbench.ActiveScene == ProceduralSceneKind.Checkerboard ? "active" : "")"
+                            data-testid="scene-checkerboard"
+                            @onclick="() => SelectScene(ProceduralSceneKind.Checkerboard)">Checkerboard</button>
+                    <button type="button"
+                            class="gv-btn @(Workbench.ActiveScene == ProceduralSceneKind.NoisyGradient ? "active" : "")"
+                            data-testid="scene-noisy"
+                            @onclick="() => SelectScene(ProceduralSceneKind.NoisyGradient)">Noisy Gradient</button>
+                </div>
+
+                <label class="gv-upload-label" title="Load BMP, PPM/PGM, PNG, or JPEG">
+                    <span>Upload BMP / PNG / JPEG / PPM</span>
+                    <InputFile OnChange="HandleUploadAsync" accept=".bmp,.png,.jpg,.jpeg,.ppm,.pgm" style="display: none;" />
+                </label>
+
+                @if (!string.IsNullOrEmpty(Result.ErrorMessage))
+                {
+                    <div style="color: var(--status-err); font-size: 11.5px;">@Result.ErrorMessage</div>
+                }
+            </section>
+
+            <section class="gv-section">
+                <div class="gv-section-header">
+                    <span>Starter Pipelines</span>
+                    <button type="button" class="gv-mini-btn" data-testid="reset-pipeline-btn" @onclick="ResetPipeline">Clear</button>
+                </div>
+                <div class="gv-preset-list">
+                    @foreach (var preset in Workbench.StarterPresets)
+                    {
+                        <button type="button"
+                                class="gv-preset-btn"
+                                data-testid="preset-@preset.Id"
+                                @onclick="() => ApplyPreset(preset.Id)">
+                            <span class="gv-preset-name">@preset.Name</span>
+                            <span class="gv-preset-desc">@preset.Description</span>
+                        </button>
+                    }
+                </div>
+            </section>
+
+            <section class="gv-section" style="flex: 1;">
+                <div class="gv-section-header">
+                    <span>Pipeline Builder</span>
+                    <span style="font-family: var(--font-mono);">@Workbench.Stages.Count stages</span>
+                </div>
+
+                <div class="gv-add-row">
+                    <select class="gv-select" @bind="_selectedNewStage" data-testid="add-stage-select" aria-label="Select pipeline stage to add">
+                        @foreach (var kind in Enum.GetValues<PipelineStageKind>())
+                        {
+                            <option value="@kind">@VisionWorkbenchService.CreateStage(kind).DisplayName</option>
+                        }
+                    </select>
+                    <button type="button"
+                            class="gv-btn gv-btn-primary"
+                            data-testid="add-stage-btn"
+                            aria-label="Add selected pipeline stage"
+                            @onclick="AddSelectedStage">+ Add</button>
+                </div>
+
+                <div class="gv-stage-list" data-testid="pipeline-stage-list">
+                    @for (int i = 0; i < Workbench.Stages.Count; i++)
+                    {
+                        var stage = Workbench.Stages[i];
+                        var timing = Result.StageTimings.FirstOrDefault(t => t.StageName == stage.DisplayName);
+                        <div class="gv-stage-card @(stage.Enabled ? "" : "disabled")" data-testid="stage-card-@i">
+                            <div class="gv-stage-top">
+                                <div class="gv-stage-title">
+                                    <input type="checkbox"
+                                           checked="@stage.Enabled"
+                                           @onchange="() => ToggleStage(stage.Id)"
+                                           title="Enable or bypass stage" />
+                                    <span>@stage.DisplayName</span>
+                                </div>
+                                <div class="gv-stage-controls">
+                                    @if (timing is not null && stage.Enabled)
+                                    {
+                                        <span class="gv-stage-ms" data-testid="stage-ms-@i">@timing.ElapsedMs.ToString("F2", CultureInfo.InvariantCulture) ms</span>
+                                    }
+                                    <button type="button" class="gv-mini-btn" disabled="@(i == 0)" @onclick="() => MoveStage(stage.Id, -1)" title="Move up">↑</button>
+                                    <button type="button" class="gv-mini-btn" disabled="@(i == Workbench.Stages.Count - 1)" @onclick="() => MoveStage(stage.Id, 1)" title="Move down">↓</button>
+                                    <button type="button" class="gv-mini-btn" @onclick="() => RemoveStage(stage.Id)" title="Remove stage">✕</button>
+                                </div>
+                            </div>
+
+                            @if (stage.Param1Spec is not null)
+                            {
+                                <div class="gv-param-row" title="@stage.Param1Spec.Tooltip">
+                                    <div class="gv-param-label">
+                                        <span>@stage.Param1Spec.Name</span>
+                                        <code>@stage.Param1.ToString("0.##", CultureInfo.InvariantCulture)</code>
+                                    </div>
+                                    <input type="range"
+                                           class="gv-slider"
+                                           min="@stage.Param1Spec.Min.ToString(CultureInfo.InvariantCulture)"
+                                           max="@stage.Param1Spec.Max.ToString(CultureInfo.InvariantCulture)"
+                                           step="@stage.Param1Spec.Step.ToString(CultureInfo.InvariantCulture)"
+                                           value="@stage.Param1.ToString(CultureInfo.InvariantCulture)"
+                                           @onchange="e => UpdateParam(stage.Id, 1, e.Value?.ToString())" />
+                                </div>
+                            }
+
+                            @if (stage.Param2Spec is not null)
+                            {
+                                <div class="gv-param-row" title="@stage.Param2Spec.Tooltip">
+                                    <div class="gv-param-label">
+                                        <span>@stage.Param2Spec.Name</span>
+                                        <code>@stage.Param2.ToString("0.##", CultureInfo.InvariantCulture)</code>
+                                    </div>
+                                    <input type="range"
+                                           class="gv-slider"
+                                           min="@stage.Param2Spec.Min.ToString(CultureInfo.InvariantCulture)"
+                                           max="@stage.Param2Spec.Max.ToString(CultureInfo.InvariantCulture)"
+                                           step="@stage.Param2Spec.Step.ToString(CultureInfo.InvariantCulture)"
+                                           value="@stage.Param2.ToString(CultureInfo.InvariantCulture)"
+                                           @onchange="e => UpdateParam(stage.Id, 2, e.Value?.ToString())" />
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+            </section>
+        </aside>
+
+        <main class="gv-center">
+            <div class="gv-viewport">
+                @if (Workbench.ViewMode == CanvasViewMode.Split)
+                {
+                    <div class="gv-split-wrap" data-testid="canvas-split">
+                        <img src="@Result.OriginalDataUrl" alt="Original input frame" class="gv-split-img" />
+                        <img src="@Result.ProcessedDataUrl"
+                             alt="Processed output frame"
+                             class="gv-split-img"
+                             style="clip-path: inset(0 0 0 @($"{Workbench.SplitPercent}%"));" />
+                        <div class="gv-split-divider" style="left: @($"{Workbench.SplitPercent}%");"></div>
+                        <span class="gv-split-tag left">BEFORE</span>
+                        <span class="gv-split-tag right">AFTER</span>
+                    </div>
+                    <div class="gv-split-slider-bar">
+                        <span>Before (@Workbench.SplitPercent%)</span>
+                        <input type="range"
+                               class="gv-slider"
+                               data-testid="split-slider"
+                               aria-label="Before and after split percentage"
+                               min="0"
+                               max="100"
+                               @bind="Workbench.SplitPercent"
+                               @bind:event="oninput" />
+                        <span>After (@(100 - Workbench.SplitPercent)%)</span>
+                    </div>
+                }
+                else if (Workbench.ViewMode == CanvasViewMode.SideBySide)
+                {
+                    <div class="gv-side-grid" data-testid="canvas-side-by-side">
+                        <div class="gv-frame-card">
+                            <div class="gv-frame-label"><span>BEFORE (ORIGINAL)</span><span>@(Result.Width)x@(Result.Height)</span></div>
+                            <img src="@Result.OriginalDataUrl" alt="Original input frame" />
+                        </div>
+                        <div class="gv-frame-card">
+                            <div class="gv-frame-label"><span>AFTER (PROCESSED)</span><span>@Result.TotalMs.ToString("F2", CultureInfo.InvariantCulture) ms</span></div>
+                            <img src="@Result.ProcessedDataUrl" alt="Processed output frame" />
+                        </div>
+                    </div>
+                }
+                else
+                {
+                    <div class="gv-overlay-wrap" data-testid="canvas-overlay">
+                        <img src="@Result.ProcessedDataUrl" alt="Processed output with vector overlays" />
+                        <svg class="gv-overlay-svg" viewBox="0 0 @Math.Max(1, Result.Width) @Math.Max(1, Result.Height)" preserveAspectRatio="xMidYMid meet">
+                            @if (Workbench.ShowContoursOverlay)
+                            {
+                                @foreach (var contour in Result.Contours)
+                                {
+                                    var pts = string.Join(" ", contour.Points.Where((_, idx) => idx % 2 == 0).Select(p => $"{p.X},{p.Y}"));
+                                    <polygon points="@pts" fill="none" stroke="#22d3ee" stroke-width="1.3" stroke-opacity="0.9" />
+                                }
+                            }
+                            @if (Workbench.ShowBoundingBoxesOverlay)
+                            {
+                                @foreach (var contour in Result.Contours)
+                                {
+                                    <rect x="@contour.BoundingBox.X"
+                                          y="@contour.BoundingBox.Y"
+                                          width="@contour.BoundingBox.Width"
+                                          height="@contour.BoundingBox.Height"
+                                          fill="none"
+                                          stroke="#f59e0b"
+                                          stroke-width="1.2"
+                                          stroke-dasharray="3 2" />
+                                }
+                            }
+                            @if (Workbench.ShowCornersOverlay)
+                            {
+                                @foreach (var corner in Result.Corners)
+                                {
+                                    <circle cx="@corner.Position.X.ToString("F1", CultureInfo.InvariantCulture)"
+                                            cy="@corner.Position.Y.ToString("F1", CultureInfo.InvariantCulture)"
+                                            r="2.6"
+                                            fill="none"
+                                            stroke="#10b981"
+                                            stroke-width="1.3" />
+                                }
+                            }
+                            @if (Workbench.ShowFlowOverlay)
+                            {
+                                @foreach (var vec in Result.FlowVectors.Where(v => v.Valid))
+                                {
+                                    float x2 = vec.Position.X + vec.Dx * 3f;
+                                    float y2 = vec.Position.Y + vec.Dy * 3f;
+                                    <line x1="@vec.Position.X.ToString("F1", CultureInfo.InvariantCulture)"
+                                          y1="@vec.Position.Y.ToString("F1", CultureInfo.InvariantCulture)"
+                                          x2="@x2.ToString("F1", CultureInfo.InvariantCulture)"
+                                          y2="@y2.ToString("F1", CultureInfo.InvariantCulture)"
+                                          stroke="#f43f5e"
+                                          stroke-width="1.5" />
+                                    <circle cx="@x2.ToString("F1", CultureInfo.InvariantCulture)"
+                                            cy="@y2.ToString("F1", CultureInfo.InvariantCulture)"
+                                            r="1.8"
+                                            fill="#f43f5e" />
+                                }
+                            }
+                        </svg>
+                    </div>
+                    <div class="gv-overlay-toolbar">
+                        <label><input type="checkbox" @bind="Workbench.ShowContoursOverlay" /> Contours (@Result.Contours.Length)</label>
+                        <label><input type="checkbox" @bind="Workbench.ShowBoundingBoxesOverlay" /> Bounding Boxes</label>
+                        <label><input type="checkbox" @bind="Workbench.ShowCornersOverlay" /> FAST-9 Corners (@Result.Corners.Length)</label>
+                        <label><input type="checkbox" @bind="Workbench.ShowFlowOverlay" /> Lucas-Kanade Flow (@Result.FlowVectors.Count(v => v.Valid))</label>
+                    </div>
+                }
+
+                @if (Workbench.Stages.Count == 0)
+                {
+                    <div class="gv-onboarding-card" data-testid="empty-onboarding-card">
+                        <div class="gv-onboarding-text">
+                            <h3>Ready to Compose a Vision Pipeline</h3>
+                            <p>Add stages in the Pipeline Builder on the left or launch a 1-click Starter Pipeline to inspect SIMD filtering, contours, corners, and optical flow.</p>
+                        </div>
+                        <button type="button"
+                                class="gv-btn gv-btn-primary"
+                                data-testid="onboarding-starter-btn"
+                                @onclick='() => ApplyPreset("edge-contour")'>
+                            Run Edge &amp; Contour Inspector
+                        </button>
+                    </div>
+                }
+            </div>
+
+            <footer class="gv-histogram-strip" data-testid="histogram-strip">
+                <div class="gv-hist-stats">
+                    <div class="gv-stat-box"><span>MIN / MAX</span><strong>@Result.Stats.Min / @Result.Stats.Max</strong></div>
+                    <div class="gv-stat-box"><span>MEAN</span><strong>@Result.Stats.Mean.ToString("F1", CultureInfo.InvariantCulture)</strong></div>
+                    <div class="gv-stat-box"><span>STD DEV</span><strong>@Result.Stats.StdDev.ToString("F1", CultureInfo.InvariantCulture)</strong></div>
+                    <div class="gv-stat-box"><span>CONTOURS</span><strong>@Result.Contours.Length</strong></div>
+                </div>
+
+                <svg class="gv-hist-svg" viewBox="0 0 256 100" preserveAspectRatio="none" aria-label="256-bin luminance histogram">
+                    @{
+                        int maxBin = Math.Max(1, Result.Histogram256.Max());
+                    }
+                    @for (int b = 0; b < 256; b++)
+                    {
+                        double hPct = (double)Result.Histogram256[b] / maxBin * 96.0;
+                        double yPos = 100.0 - hPct;
+                        <rect x="@b"
+                              y="@yPos.ToString("F1", CultureInfo.InvariantCulture)"
+                              width="1"
+                              height="@hPct.ToString("F1", CultureInfo.InvariantCulture)"
+                              fill="var(--accent-primary)"
+                              fill-opacity="0.85" />
+                    }
+                </svg>
+            </footer>
+        </main>
+    </div>
+
+    <HelpDrawer IsOpen="Workbench.IsHelpOpen"
+                Workbench="Workbench"
+                OnClose="() => Workbench.SetHelpOpen(false)"
+                OnApplyPreset="ApplyPreset" />
+</div>
+
+@code {
+    private PipelineStageKind _selectedNewStage = PipelineStageKind.Canny;
+    private DotNetObjectReference<VisionStudioMain>? _selfRef;
+
+    private PipelineExecutionResult Result => Workbench.LatestResult;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _selfRef = DotNetObjectReference.Create(this);
+            await SafeJsInvokeAsync("glacierVision.setTheme", Workbench.ThemeMode);
+            await SafeJsInvokeAsync("glacierVision.registerShortcuts", _selfRef);
+        }
+    }
+
+    [JSInvokable]
+    public async Task OnVisionShortcut(string action)
+    {
+        switch (action)
+        {
+            case "toggle-help": Workbench.ToggleHelp(); break;
+            case "escape": Workbench.SetHelpOpen(false); break;
+            case "toggle-theme": await ToggleThemeAsync(); break;
+            case "view-split": Workbench.SetViewMode(CanvasViewMode.Split); break;
+            case "view-side": Workbench.SetViewMode(CanvasViewMode.SideBySide); break;
+            case "view-overlay": Workbench.SetViewMode(CanvasViewMode.Overlay); break;
+        }
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private void SelectScene(ProceduralSceneKind scene) => Workbench.LoadScene(scene);
+
+    private async Task HandleUploadAsync(InputFileChangeEventArgs e)
+    {
+        IBrowserFile file = e.File;
+        await using Stream stream = file.OpenReadStream(maxAllowedSize: 16 * 1024 * 1024);
+        await Workbench.LoadUploadedImageAsync(stream, file.Name);
+    }
+
+    private void ApplyPreset(string presetId) => Workbench.ApplyPreset(presetId);
+    private void ResetPipeline() => Workbench.ResetPipeline();
+    private void AddSelectedStage() => Workbench.AddStage(_selectedNewStage);
+    private void RemoveStage(Guid id) => Workbench.RemoveStage(id);
+    private void MoveStage(Guid id, int delta) => Workbench.MoveStage(id, delta);
+    private void ToggleStage(Guid id) => Workbench.ToggleStage(id);
+    private void SetViewMode(CanvasViewMode mode) => Workbench.SetViewMode(mode);
+    private void ToggleHelp() => Workbench.ToggleHelp();
+
+    private void UpdateParam(Guid id, int index, string? raw)
+    {
+        if (float.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out float val))
+            Workbench.UpdateStageParam(id, index, val);
+    }
+
+    private async Task ToggleThemeAsync()
+    {
+        Workbench.ToggleTheme();
+        await SafeJsInvokeAsync("glacierVision.setTheme", Workbench.ThemeMode);
+    }
+
+    private async Task SafeJsInvokeAsync(string identifier, params object?[] args)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync(identifier, args);
+        }
+        catch
+        {
+            // Ignore in headless bUnit test environments without a live JS runtime
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await SafeJsInvokeAsync("glacierVision.unregisterShortcuts");
+        _selfRef?.Dispose();
+    }
+}
