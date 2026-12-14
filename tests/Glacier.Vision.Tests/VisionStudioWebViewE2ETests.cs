@@ -10,7 +10,7 @@ namespace Glacier.Vision.Tests;
 [Trait("Category", "E2E")]
 public class VisionStudioWebViewE2ETests
 {
-    private const string DefaultScreenshotDir = @"C:\Users\spuri\.gemini\antigravity\brain\081bdac8-45adafd4-5a58-8ced-e3e9751f1b5d";
+    private static readonly string DefaultScreenshotDir = Path.Combine(Path.GetTempPath(), "glacier-vision-e2e");
 
     private static int GetFreeTcpPort()
     {
