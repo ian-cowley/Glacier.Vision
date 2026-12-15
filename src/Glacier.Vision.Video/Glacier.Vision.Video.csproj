@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+    <TieredPGO>true</TieredPGO>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+
+    <PackageId>Glacier.Vision.Video</PackageId>
+    <Version>2.0.0</Version>
+    <Authors>Ian Cowley</Authors>
+    <Company>Glacier Software</Company>
+    <Description>Zero-reflection Native AOT video frame ingestion and recording (Windows MediaFoundation COM vtables with D3D11VA, lazy FFmpeg native binding, and cross-platform MJPEG-AVI recorder) for Glacier.Vision.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Glacier.Vision.Tests" />
+    <InternalsVisibleTo Include="Glacier.Vision.Benchmarks" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Glacier.Vision\Glacier.Vision.csproj" />
+  </ItemGroup>
+
+</Project>

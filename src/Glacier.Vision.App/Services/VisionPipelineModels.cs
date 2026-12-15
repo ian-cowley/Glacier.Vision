@@ -5,6 +5,16 @@ using Glacier.Vision.Motion;
 
 namespace Glacier.Vision.App.Services;
 
+public enum VisionExecutionBackend
+{
+    CpuSimd,
+    GpuAuto,
+    Cuda,
+    Hip,
+    Vulkan,
+    Direct3D12
+}
+
 public enum PipelineStageKind
 {
     Grayscale,
@@ -26,7 +36,10 @@ public enum PipelineStageKind
     Close,
     MorphGradient,
     Clahe,
-    EqualizeHistogram
+    EqualizeHistogram,
+    DenseOpticalFlow,
+    CameraUndistort,
+    DepthColormap
 }
 
 public enum CanvasViewMode
@@ -93,10 +106,12 @@ public sealed record AlgorithmDocEntry(
 
 public sealed class PipelineExecutionResult
 {
-    public string OriginalDataUrl { get; init; } = string.Empty;
-    public string ProcessedDataUrl { get; init; } = string.Empty;
+    public long FrameSequenceId { get; init; }
+    public byte[] OriginalRgbaBytes { get; init; } = [];
+    public byte[] ProcessedRgbaBytes { get; init; } = [];
     public int Width { get; init; }
     public int Height { get; init; }
+    public string ActiveBackendLabel { get; init; } = "CPU (AVX-512 SIMD)";
     public double TotalMs { get; init; }
     public long SteadyStateBytes { get; init; }
     public IReadOnlyList<StageTimingTelemetry> StageTimings { get; init; } = [];

@@ -1,0 +1,73 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer SrcBuf { uint srcData[]; };
+layout(set = 0, binding = 1) writeonly buffer DstNchw { float dstData[]; };
+
+layout(push_constant) uniform Params {
+    int srcW;
+    int srcH;
+    int srcStrideBytes;
+    int dstW;
+    int dstH;
+    float scale;
+    float meanR;
+    float meanG;
+    float meanB;
+    float invStdR;
+    float invStdG;
+    float invStdB;
+    int swapRB;
+} p;
+
+uint readByte(uint byteIdx) {
+    uint w = srcData[byteIdx >> 2u];
+    return (w >> ((byteIdx & 3u) * 8u)) & 0xFFu;
+}
+
+int clampEdge(int idx, int maxExcl) {
+    return idx < 0 ? 0 : (idx >= maxExcl ? maxExcl - 1 : idx);
+}
+
+void main() {
+    int x = int(gl_GlobalInvocationID.x);
+    int y = int(gl_GlobalInvocationID.y);
+    if (x >= p.dstW || y >= p.dstH) return;
+
+    float fx = (float(x) + 0.5) * (float(p.srcW) / float(p.dstW)) - 0.5;
+    float fy = (float(y) + 0.5) * (float(p.srcH) / float(p.dstH)) - 0.5;
+    int x0 = clampEdge(int(floor(fx)), p.srcW);
+    int y0 = clampEdge(int(floor(fy)), p.srcH);
+    int x1 = x0 + 1 < p.srcW ? x0 + 1 : x0;
+    int y1 = y0 + 1 < p.srcH ? y0 + 1 : y0;
+    float wx = clamp(fx - float(x0), 0.0, 1.0);
+    float wy = clamp(fy - float(y0), 0.0, 1.0);
+
+    uint o00 = uint(y0) * uint(p.srcStrideBytes) + uint(x0) * 3u;
+    uint o10 = uint(y0) * uint(p.srcStrideBytes) + uint(x1) * 3u;
+    uint o01 = uint(y1) * uint(p.srcStrideBytes) + uint(x0) * 3u;
+    uint o11 = uint(y1) * uint(p.srcStrideBytes) + uint(x1) * 3u;
+
+    float r = ((float(readByte(o00)) + (float(readByte(o10)) - float(readByte(o00))) * wx) * (1.0 - wy)) +
+              ((float(readByte(o01)) + (float(readByte(o11)) - float(readByte(o01))) * wx) * wy);
+    float g = ((float(readByte(o00 + 1u)) + (float(readByte(o10 + 1u)) - float(readByte(o00 + 1u))) * wx) * (1.0 - wy)) +
+              ((float(readByte(o01 + 1u)) + (float(readByte(o11 + 1u)) - float(readByte(o01 + 1u))) * wx) * wy);
+    float b = ((float(readByte(o00 + 2u)) + (float(readByte(o10 + 2u)) - float(readByte(o00 + 2u))) * wx) * (1.0 - wy)) +
+              ((float(readByte(o01 + 2u)) + (float(readByte(o11 + 2u)) - float(readByte(o01 + 2u))) * wx) * wy);
+
+    float nr = (r * p.scale - p.meanR) * p.invStdR;
+    float ng = (g * p.scale - p.meanG) * p.invStdG;
+    float nb = (b * p.scale - p.meanB) * p.invStdB;
+
+    uint plane = uint(p.dstW) * uint(p.dstH);
+    uint idx = uint(y) * uint(p.dstW) + uint(x);
+    if (p.swapRB != 0) {
+        dstData[idx] = nb;
+        dstData[plane + idx] = ng;
+        dstData[plane * 2u + idx] = nr;
+    } else {
+        dstData[idx] = nr;
+        dstData[plane + idx] = ng;
+        dstData[plane * 2u + idx] = nb;
+    }
+}

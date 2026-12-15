@@ -17,6 +17,9 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Glacier.Vision\Glacier.Vision.csproj" />
+    <ProjectReference Include="..\..\src\Glacier.Vision.Gpu\Glacier.Vision.Gpu.csproj" />
+    <ProjectReference Include="..\..\src\Glacier.Vision.Neural\Glacier.Vision.Neural.csproj" />
+    <ProjectReference Include="..\..\src\Glacier.Vision.Video\Glacier.Vision.Video.csproj" />
   </ItemGroup>
 
 </Project>

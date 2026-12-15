@@ -8,14 +8,16 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
     <TieredPGO>true</TieredPGO>
     <NoWarn>$(NoWarn);CS1591;CS8981</NoWarn>
 
     <PackageId>Glacier.Vision</PackageId>
-    <Version>1.0.0</Version>
+    <Version>2.0.0</Version>
     <Authors>Ian Cowley</Authors>
     <Company>Glacier Software</Company>
-    <Description>Pure C# .NET 10 SIMD-accelerated classical Computer Vision engine with zero-allocation Span/ArrayPool buffers, filtering, edge detection, morphology, feature descriptors, geometry warps, optical flow, and codecs.</Description>
+    <Description>Pure C# .NET 10 SIMD-accelerated Computer Vision engine with zero-allocation Span/ArrayPool/pinned buffers, AVX-512 filtering, edge detection, morphology, 4-octave ORB, 3D camera calibration/PnP/SGBM stereo, dense optical flow, and codecs.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/ian-cowley/Glacier.Vision</PackageProjectUrl>
     <RepositoryUrl>https://github.com/ian-cowley/Glacier.Vision</RepositoryUrl>
@@ -30,6 +32,9 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Glacier.Vision.Tests" />
     <InternalsVisibleTo Include="Glacier.Vision.Benchmarks" />
+    <InternalsVisibleTo Include="Glacier.Vision.Gpu" />
+    <InternalsVisibleTo Include="Glacier.Vision.Neural" />
+    <InternalsVisibleTo Include="Glacier.Vision.Video" />
   </ItemGroup>
 
   <ItemGroup>

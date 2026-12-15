@@ -8,9 +8,13 @@ namespace Glacier.Vision.Edges;
 
 /// <summary>
 /// SIMD-accelerated edge detection algorithms: Sobel, Scharr, Laplacian, and Canny.
+/// Steady-state calls execute with zero managed heap allocations via <see cref="VisionArena"/>.
 /// </summary>
 public static class EdgeDetectors
 {
+    private const float Tan22_5 = 0.41421356f;
+    private const float Tan67_5 = 2.41421356f;
+
     /// <summary>
     /// Computes 3x3 Sobel gradient magnitude on a <see cref="Gray8"/> image with zero steady-state allocation.
     /// </summary>
@@ -22,10 +26,9 @@ public static class EdgeDetectors
         int w = src.Width;
         int h = src.Height;
 
-        using var gxPool = new PooledScratch<float>(w);
-        using var gyPool = new PooledScratch<float>(w);
-        Span<float> gxRow = gxPool.Span;
-        Span<float> gyRow = gyPool.Span;
+        using var scope = VisionArena.ThreadShared.EnterScope();
+        Span<float> gxRow = VisionArena.ThreadShared.AllocateSpan<float>(w);
+        Span<float> gyRow = VisionArena.ThreadShared.AllocateSpan<float>(w);
 
         for (int y = 0; y < h; y++)
         {
@@ -95,32 +98,50 @@ public static class EdgeDetectors
         fixed (float* pGx = gxRow)
         fixed (float* pGy = gyRow)
         {
+            if (Vector512.IsHardwareAccelerated)
+            {
+                Vector512<short> two = Vector512.Create((short)2);
+                for (; x + 32 <= xEnd; x += 32)
+                {
+                    Vector512<short> s_l0 = Widen32ToInt16(Unsafe.ReadUnaligned<Vector256<byte>>(p0 + x - 1));
+                    Vector512<short> s_c0 = Widen32ToInt16(Unsafe.ReadUnaligned<Vector256<byte>>(p0 + x));
+                    Vector512<short> s_u0 = Widen32ToInt16(Unsafe.ReadUnaligned<Vector256<byte>>(p0 + x + 1));
+
+                    Vector512<short> s_l1 = Widen32ToInt16(Unsafe.ReadUnaligned<Vector256<byte>>(p1 + x - 1));
+                    Vector512<short> s_u1 = Widen32ToInt16(Unsafe.ReadUnaligned<Vector256<byte>>(p1 + x + 1));
+
+                    Vector512<short> s_l2 = Widen32ToInt16(Unsafe.ReadUnaligned<Vector256<byte>>(p2 + x - 1));
+                    Vector512<short> s_c2 = Widen32ToInt16(Unsafe.ReadUnaligned<Vector256<byte>>(p2 + x));
+                    Vector512<short> s_u2 = Widen32ToInt16(Unsafe.ReadUnaligned<Vector256<byte>>(p2 + x + 1));
+
+                    Vector512<short> gx16 = (s_u0 + two * s_u1 + s_u2) - (s_l0 + two * s_l1 + s_l2);
+                    Vector512<short> gy16 = (s_l2 + two * s_c2 + s_u2) - (s_l0 + two * s_c0 + s_u0);
+
+                    var (gxLo, gxHi) = Vector512.Widen(gx16);
+                    var (gyLo, gyHi) = Vector512.Widen(gy16);
+
+                    Unsafe.WriteUnaligned(pGx + x, Vector512.ConvertToSingle(gxLo));
+                    Unsafe.WriteUnaligned(pGx + x + 16, Vector512.ConvertToSingle(gxHi));
+                    Unsafe.WriteUnaligned(pGy + x, Vector512.ConvertToSingle(gyLo));
+                    Unsafe.WriteUnaligned(pGy + x + 16, Vector512.ConvertToSingle(gyHi));
+                }
+            }
+
             if (Vector256.IsHardwareAccelerated)
             {
                 Vector256<short> two = Vector256.Create((short)2);
                 for (; x + 16 <= xEnd; x += 16)
                 {
-                    Vector128<byte> l0 = Unsafe.ReadUnaligned<Vector128<byte>>(p0 + x - 1);
-                    Vector128<byte> c0 = Unsafe.ReadUnaligned<Vector128<byte>>(p0 + x);
-                    Vector128<byte> u0 = Unsafe.ReadUnaligned<Vector128<byte>>(p0 + x + 1);
+                    Vector256<short> s_l0 = WidenToInt16(Unsafe.ReadUnaligned<Vector128<byte>>(p0 + x - 1));
+                    Vector256<short> s_c0 = WidenToInt16(Unsafe.ReadUnaligned<Vector128<byte>>(p0 + x));
+                    Vector256<short> s_u0 = WidenToInt16(Unsafe.ReadUnaligned<Vector128<byte>>(p0 + x + 1));
 
-                    Vector128<byte> l1 = Unsafe.ReadUnaligned<Vector128<byte>>(p1 + x - 1);
-                    Vector128<byte> u1 = Unsafe.ReadUnaligned<Vector128<byte>>(p1 + x + 1);
+                    Vector256<short> s_l1 = WidenToInt16(Unsafe.ReadUnaligned<Vector128<byte>>(p1 + x - 1));
+                    Vector256<short> s_u1 = WidenToInt16(Unsafe.ReadUnaligned<Vector128<byte>>(p1 + x + 1));
 
-                    Vector128<byte> l2 = Unsafe.ReadUnaligned<Vector128<byte>>(p2 + x - 1);
-                    Vector128<byte> c2 = Unsafe.ReadUnaligned<Vector128<byte>>(p2 + x);
-                    Vector128<byte> u2 = Unsafe.ReadUnaligned<Vector128<byte>>(p2 + x + 1);
-
-                    Vector256<short> s_l0 = WidenToInt16(l0);
-                    Vector256<short> s_c0 = WidenToInt16(c0);
-                    Vector256<short> s_u0 = WidenToInt16(u0);
-
-                    Vector256<short> s_l1 = WidenToInt16(l1);
-                    Vector256<short> s_u1 = WidenToInt16(u1);
-
-                    Vector256<short> s_l2 = WidenToInt16(l2);
-                    Vector256<short> s_c2 = WidenToInt16(c2);
-                    Vector256<short> s_u2 = WidenToInt16(u2);
+                    Vector256<short> s_l2 = WidenToInt16(Unsafe.ReadUnaligned<Vector128<byte>>(p2 + x - 1));
+                    Vector256<short> s_c2 = WidenToInt16(Unsafe.ReadUnaligned<Vector128<byte>>(p2 + x));
+                    Vector256<short> s_u2 = WidenToInt16(Unsafe.ReadUnaligned<Vector128<byte>>(p2 + x + 1));
 
                     Vector256<short> gx16 = (s_u0 + two * s_u1 + s_u2) - (s_l0 + two * s_l1 + s_l2);
                     Vector256<short> gy16 = (s_l2 + two * s_c2 + s_u2) - (s_l0 + two * s_c0 + s_u0);
@@ -151,6 +172,13 @@ public static class EdgeDetectors
     {
         var (lo, hi) = Vector128.Widen(v);
         return Vector256.Create(lo, hi).AsInt16();
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector512<short> Widen32ToInt16(Vector256<byte> v)
+    {
+        var (lo, hi) = Vector256.Widen(v);
+        return Vector512.Create(lo, hi).AsInt16();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -203,16 +231,21 @@ public static class EdgeDetectors
     }
 
     /// <summary>
-    /// Computes 3x3 Scharr gradient magnitude with [3, 10, 3] rotational symmetry weights.
+    /// Computes 3x3 Scharr gradient magnitude with [3, 10, 3] rotational symmetry weights using SIMD.
     /// </summary>
-    public static void Scharr(ReadOnlyImageView<Gray8> src, ImageView<Gray8> dst)
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public static unsafe void Scharr(ReadOnlyImageView<Gray8> src, ImageView<Gray8> dst)
     {
         VisionValidation.EnsureSameSize(src, dst);
         if (src.IsEmpty) return;
 
         int w = src.Width;
         int h = src.Height;
-        const float scale = 1f / 4f; // Keeps magnitude visually comparable to Sobel
+        const float scale = 1f / 4f;
+
+        using var scope = VisionArena.ThreadShared.EnterScope();
+        Span<float> gxRow = VisionArena.ThreadShared.AllocateSpan<float>(w);
+        Span<float> gyRow = VisionArena.ThreadShared.AllocateSpan<float>(w);
 
         for (int y = 0; y < h; y++)
         {
@@ -221,24 +254,78 @@ public static class EdgeDetectors
             ReadOnlySpan<byte> r2 = src.GetRowBytes(VisionValidation.ClampEdge(y + 1, h));
             Span<byte> dRow = dst.GetRowBytes(y);
 
-            for (int x = 0; x < w; x++)
+            if (w <= 2)
             {
-                int xm = VisionValidation.ClampEdge(x - 1, w);
-                int xp = VisionValidation.ClampEdge(x + 1, w);
-
-                float gx = (3 * r0[xp] + 10 * r1[xp] + 3 * r2[xp]) - (3 * r0[xm] + 10 * r1[xm] + 3 * r2[xm]);
-                float gy = (3 * r2[xm] + 10 * r2[x] + 3 * r2[xp]) - (3 * r0[xm] + 10 * r0[x] + 3 * r0[xp]);
-                float mag = MathF.Sqrt(gx * gx + gy * gy) * scale;
-                int v = (int)MathF.Round(mag);
-                dRow[x] = (byte)(v > 255 ? 255 : v);
+                for (int x = 0; x < w; x++)
+                {
+                    int xm = VisionValidation.ClampEdge(x - 1, w);
+                    int xp = VisionValidation.ClampEdge(x + 1, w);
+                    gxRow[x] = ((3 * r0[xp] + 10 * r1[xp] + 3 * r2[xp]) - (3 * r0[xm] + 10 * r1[xm] + 3 * r2[xm])) * scale;
+                    gyRow[x] = ((3 * r2[xm] + 10 * r2[x] + 3 * r2[xp]) - (3 * r0[xm] + 10 * r0[x] + 3 * r0[xp])) * scale;
+                }
             }
+            else
+            {
+                gxRow[0] = ((3 * r0[1] + 10 * r1[1] + 3 * r2[1]) - (3 * r0[0] + 10 * r1[0] + 3 * r2[0])) * scale;
+                gyRow[0] = ((3 * r2[0] + 10 * r2[0] + 3 * r2[1]) - (3 * r0[0] + 10 * r0[0] + 3 * r0[1])) * scale;
+
+                fixed (byte* p0 = r0)
+                fixed (byte* p1 = r1)
+                fixed (byte* p2 = r2)
+                fixed (float* pGx = gxRow)
+                fixed (float* pGy = gyRow)
+                {
+                    int x = 1;
+                    int xEnd = w - 1;
+                    if (Vector256.IsHardwareAccelerated)
+                    {
+                        Vector256<short> w3 = Vector256.Create((short)3);
+                        Vector256<short> w10 = Vector256.Create((short)10);
+                        Vector256<float> vScale = Vector256.Create(scale);
+                        for (; x + 16 <= xEnd; x += 16)
+                        {
+                            Vector256<short> s_l0 = WidenToInt16(Unsafe.ReadUnaligned<Vector128<byte>>(p0 + x - 1));
+                            Vector256<short> s_c0 = WidenToInt16(Unsafe.ReadUnaligned<Vector128<byte>>(p0 + x));
+                            Vector256<short> s_u0 = WidenToInt16(Unsafe.ReadUnaligned<Vector128<byte>>(p0 + x + 1));
+
+                            Vector256<short> s_l1 = WidenToInt16(Unsafe.ReadUnaligned<Vector128<byte>>(p1 + x - 1));
+                            Vector256<short> s_u1 = WidenToInt16(Unsafe.ReadUnaligned<Vector128<byte>>(p1 + x + 1));
+
+                            Vector256<short> s_l2 = WidenToInt16(Unsafe.ReadUnaligned<Vector128<byte>>(p2 + x - 1));
+                            Vector256<short> s_c2 = WidenToInt16(Unsafe.ReadUnaligned<Vector128<byte>>(p2 + x));
+                            Vector256<short> s_u2 = WidenToInt16(Unsafe.ReadUnaligned<Vector128<byte>>(p2 + x + 1));
+
+                            Vector256<short> gx16 = (w3 * (s_u0 + s_u2) + w10 * s_u1) - (w3 * (s_l0 + s_l2) + w10 * s_l1);
+                            Vector256<short> gy16 = (w3 * (s_l2 + s_u2) + w10 * s_c2) - (w3 * (s_l0 + s_u0) + w10 * s_c0);
+
+                            var (gxLo, gxHi) = Vector256.Widen(gx16);
+                            var (gyLo, gyHi) = Vector256.Widen(gy16);
+                            Unsafe.WriteUnaligned(pGx + x, Vector256.ConvertToSingle(gxLo) * vScale);
+                            Unsafe.WriteUnaligned(pGx + x + 8, Vector256.ConvertToSingle(gxHi) * vScale);
+                            Unsafe.WriteUnaligned(pGy + x, Vector256.ConvertToSingle(gyLo) * vScale);
+                            Unsafe.WriteUnaligned(pGy + x + 8, Vector256.ConvertToSingle(gyHi) * vScale);
+                        }
+                    }
+                    for (; x < xEnd; x++)
+                    {
+                        pGx[x] = ((3 * p0[x + 1] + 10 * p1[x + 1] + 3 * p2[x + 1]) - (3 * p0[x - 1] + 10 * p1[x - 1] + 3 * p2[x - 1])) * scale;
+                        pGy[x] = ((3 * p2[x - 1] + 10 * p2[x] + 3 * p2[x + 1]) - (3 * p0[x - 1] + 10 * p0[x] + 3 * p0[x + 1])) * scale;
+                    }
+                }
+
+                gxRow[w - 1] = ((3 * r0[w - 1] + 10 * r1[w - 1] + 3 * r2[w - 1]) - (3 * r0[w - 2] + 10 * r1[w - 2] + 3 * r2[w - 2])) * scale;
+                gyRow[w - 1] = ((3 * r2[w - 2] + 10 * r2[w - 1] + 3 * r2[w - 1]) - (3 * r0[w - 2] + 10 * r0[w - 1] + 3 * r0[w - 1])) * scale;
+            }
+
+            CombineMagnitudeRow(gxRow, gyRow, dRow, w);
         }
     }
 
     /// <summary>
-    /// Computes discrete 3x3 Laplacian magnitude on a <see cref="Gray8"/> image.
+    /// Computes discrete 3x3 Laplacian magnitude on a <see cref="Gray8"/> image using SIMD.
     /// </summary>
-    public static void Laplacian(ReadOnlyImageView<Gray8> src, ImageView<Gray8> dst, bool eightNeighbor = false)
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public static unsafe void Laplacian(ReadOnlyImageView<Gray8> src, ImageView<Gray8> dst, bool eightNeighbor = false)
     {
         VisionValidation.EnsureSameSize(src, dst);
         if (src.IsEmpty) return;
@@ -253,23 +340,95 @@ public static class EdgeDetectors
             ReadOnlySpan<byte> r2 = src.GetRowBytes(VisionValidation.ClampEdge(y + 1, h));
             Span<byte> dRow = dst.GetRowBytes(y);
 
-            for (int x = 0; x < w; x++)
+            if (w <= 2)
             {
-                int xm = VisionValidation.ClampEdge(x - 1, w);
-                int xp = VisionValidation.ClampEdge(x + 1, w);
-                int lap = eightNeighbor
-                    ? (r0[xm] + r0[x] + r0[xp] + r1[xm] + r1[xp] + r2[xm] + r2[x] + r2[xp]) - 8 * r1[x]
-                    : (r0[x] + r1[xm] + r1[xp] + r2[x]) - 4 * r1[x];
-                int abs = Math.Abs(lap);
-                dRow[x] = (byte)(abs > 255 ? 255 : abs);
+                for (int x = 0; x < w; x++)
+                {
+                    int xm = VisionValidation.ClampEdge(x - 1, w);
+                    int xp = VisionValidation.ClampEdge(x + 1, w);
+                    int lap = eightNeighbor
+                        ? (r0[xm] + r0[x] + r0[xp] + r1[xm] + r1[xp] + r2[xm] + r2[x] + r2[xp]) - 8 * r1[x]
+                        : (r0[x] + r1[xm] + r1[xp] + r2[x]) - 4 * r1[x];
+                    int abs = Math.Abs(lap);
+                    dRow[x] = (byte)(abs > 255 ? 255 : abs);
+                }
+                continue;
+            }
+
+            {
+                int lap0 = eightNeighbor
+                    ? (r0[0] + r0[0] + r0[1] + r1[0] + r1[1] + r2[0] + r2[0] + r2[1]) - 8 * r1[0]
+                    : (r0[0] + r1[0] + r1[1] + r2[0]) - 4 * r1[0];
+                dRow[0] = (byte)Math.Min(255, Math.Abs(lap0));
+            }
+
+            fixed (byte* p0 = r0)
+            fixed (byte* p1 = r1)
+            fixed (byte* p2 = r2)
+            fixed (byte* pD = dRow)
+            {
+                int x = 1;
+                int xEnd = w - 1;
+                if (Vector256.IsHardwareAccelerated)
+                {
+                    Vector256<short> k4 = Vector256.Create((short)4);
+                    Vector256<short> k8 = Vector256.Create((short)8);
+                    Vector256<short> max255 = Vector256.Create((short)255);
+
+                    for (; x + 16 <= xEnd; x += 16)
+                    {
+                        Vector256<short> c0 = WidenToInt16(Unsafe.ReadUnaligned<Vector128<byte>>(p0 + x));
+                        Vector256<short> l1 = WidenToInt16(Unsafe.ReadUnaligned<Vector128<byte>>(p1 + x - 1));
+                        Vector256<short> c1 = WidenToInt16(Unsafe.ReadUnaligned<Vector128<byte>>(p1 + x));
+                        Vector256<short> u1 = WidenToInt16(Unsafe.ReadUnaligned<Vector128<byte>>(p1 + x + 1));
+                        Vector256<short> c2 = WidenToInt16(Unsafe.ReadUnaligned<Vector128<byte>>(p2 + x));
+
+                        Vector256<short> lap;
+                        if (eightNeighbor)
+                        {
+                            Vector256<short> l0 = WidenToInt16(Unsafe.ReadUnaligned<Vector128<byte>>(p0 + x - 1));
+                            Vector256<short> u0 = WidenToInt16(Unsafe.ReadUnaligned<Vector128<byte>>(p0 + x + 1));
+                            Vector256<short> l2 = WidenToInt16(Unsafe.ReadUnaligned<Vector128<byte>>(p2 + x - 1));
+                            Vector256<short> u2 = WidenToInt16(Unsafe.ReadUnaligned<Vector128<byte>>(p2 + x + 1));
+                            lap = (l0 + c0 + u0 + l1 + u1 + l2 + c2 + u2) - k8 * c1;
+                        }
+                        else
+                        {
+                            lap = (c0 + l1 + u1 + c2) - k4 * c1;
+                        }
+
+                        Vector256<short> abs = Vector256.Min(Vector256.Abs(lap), max255);
+                        Vector128<byte> packed = Vector256.Narrow(abs.AsUInt16(), abs.AsUInt16()).GetLower();
+                        Unsafe.WriteUnaligned(pD + x, packed);
+                    }
+                }
+                for (; x < xEnd; x++)
+                {
+                    int lap = eightNeighbor
+                        ? (p0[x - 1] + p0[x] + p0[x + 1] + p1[x - 1] + p1[x + 1] + p2[x - 1] + p2[x] + p2[x + 1]) - 8 * p1[x]
+                        : (p0[x] + p1[x - 1] + p1[x + 1] + p2[x]) - 4 * p1[x];
+                    int abs = Math.Abs(lap);
+                    pD[x] = (byte)(abs > 255 ? 255 : abs);
+                }
+            }
+
+            {
+                int xm = w - 2;
+                int xp = w - 1;
+                int lapEnd = eightNeighbor
+                    ? (r0[xm] + r0[xp] + r0[xp] + r1[xm] + r1[xp] + r2[xm] + r2[xp] + r2[xp]) - 8 * r1[xp]
+                    : (r0[xp] + r1[xm] + r1[xp] + r2[xp]) - 4 * r1[xp];
+                dRow[xp] = (byte)Math.Min(255, Math.Abs(lapEnd));
             }
         }
     }
 
     /// <summary>
-    /// Runs the 4-stage Canny edge detector: Gaussian smoothing, Sobel gradients, Non-Maximum Suppression, and hysteresis thresholding.
+    /// Runs the 4-stage Canny edge detector with zero steady-state heap allocation:
+    /// Gaussian smoothing, SIMD Sobel gradients + tangent-sector orientation (no Atan2), NMS, and iterative hysteresis.
     /// </summary>
-    public static void Canny(
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public static unsafe void Canny(
         ReadOnlyImageView<Gray8> src,
         ImageView<Gray8> dst,
         float lowThreshold = 50f,
@@ -285,22 +444,17 @@ public static class EdgeDetectors
         int h = src.Height;
         int count = w * h;
 
-        using var smoothPool = new PooledScratch<byte>(count);
-        var smoothView = new ImageView<Gray8>(MemoryMarshal.Cast<byte, Gray8>(smoothPool.Span), w, h, w);
+        using var scope = VisionArena.ThreadShared.EnterScope();
+        var smoothView = VisionArena.ThreadShared.AllocateView<Gray8>(w, h);
         ImageFilters.GaussianBlur(src, smoothView, sigma);
         ReadOnlyImageView<Gray8> smooth = smoothView.AsReadOnly();
 
-        using var magPool = new PooledScratch<float>(count);
-        using var dirPool = new PooledScratch<byte>(count);
-        using var gxPool = new PooledScratch<float>(w);
-        using var gyPool = new PooledScratch<float>(w);
+        Span<float> mag = VisionArena.ThreadShared.AllocateSpan<float>(count);
+        Span<byte> dir = VisionArena.ThreadShared.AllocateSpan<byte>(count);
+        Span<float> gxRow = VisionArena.ThreadShared.AllocateSpan<float>(w);
+        Span<float> gyRow = VisionArena.ThreadShared.AllocateSpan<float>(w);
 
-        Span<float> mag = magPool.Span;
-        Span<byte> dir = dirPool.Span;
-        Span<float> gxRow = gxPool.Span;
-        Span<float> gyRow = gyPool.Span;
-
-        // Stage 1: Sobel magnitude & 4-bucket quantized gradient orientation (0, 45, 90, 135)
+        // Stage 1: Sobel magnitude & exact tangent-ratio 4-bucket orientation (0, 45, 90, 135) in SIMD
         for (int y = 0; y < h; y++)
         {
             ReadOnlySpan<byte> r0 = smooth.GetRowBytes(VisionValidation.ClampEdge(y - 1, h));
@@ -309,126 +463,187 @@ public static class EdgeDetectors
             ComputeSobelRow(r0, r1, r2, gxRow, gyRow, w);
 
             int rowOff = y * w;
-            for (int x = 0; x < w; x++)
+            fixed (float* pGx = gxRow)
+            fixed (float* pGy = gyRow)
+            fixed (float* pMag = mag)
+            fixed (byte* pDir = dir)
             {
-                float gx = gxRow[x];
-                float gy = gyRow[x];
-                mag[rowOff + x] = MathF.Sqrt(gx * gx + gy * gy);
+                float* pMagRow = pMag + rowOff;
+                byte* pDirRow = pDir + rowOff;
+                int x = 0;
 
-                float angle = MathF.Atan2(gy, gx) * (180f / MathF.PI);
-                if (angle < 0f) angle += 180f;
-
-                byte bucket = angle switch
+                if (Vector256.IsHardwareAccelerated)
                 {
-                    < 22.5f or >= 157.5f => 0,
-                    < 67.5f => 1,
-                    < 112.5f => 2,
-                    _ => 3
-                };
-                dir[rowOff + x] = bucket;
+                    Vector256<float> t22 = Vector256.Create(Tan22_5);
+                    Vector256<float> t67 = Vector256.Create(Tan67_5);
+                    Vector256<float> zero = Vector256<float>.Zero;
+
+                    for (; x + 8 <= w; x += 8)
+                    {
+                        Vector256<float> gx = Unsafe.ReadUnaligned<Vector256<float>>(pGx + x);
+                        Vector256<float> gy = Unsafe.ReadUnaligned<Vector256<float>>(pGy + x);
+                        Vector256<float> m = Vector256.Sqrt(gx * gx + gy * gy);
+                        Unsafe.WriteUnaligned(pMagRow + x, m);
+
+                        Vector256<float> ax = Vector256.Abs(gx);
+                        Vector256<float> ay = Vector256.Abs(gy);
+
+                        // Bucket 0: ay <= tan(22.5)*ax
+                        // Bucket 2: ay >= tan(67.5)*ax
+                        // Else diagonal: same sign -> 1 (45 deg), opposite sign -> 3 (135 deg)
+                        Vector256<int> isHoriz = Vector256.LessThanOrEqual(ay, ax * t22).AsInt32();
+                        Vector256<int> isVert = Vector256.GreaterThanOrEqual(ay, ax * t67).AsInt32();
+                        Vector256<int> sameSign = Vector256.GreaterThanOrEqual(gx * gy, zero).AsInt32();
+
+                        Vector256<int> diagBucket = Vector256.ConditionalSelect(sameSign, Vector256.Create(1), Vector256.Create(3));
+                        Vector256<int> bucket = Vector256.ConditionalSelect(isVert, Vector256.Create(2), diagBucket);
+                        bucket = Vector256.ConditionalSelect(isHoriz, Vector256<int>.Zero, bucket);
+
+                        Vector256<ushort> u16 = Vector256.Narrow(bucket.AsUInt32(), bucket.AsUInt32());
+                        Vector128<byte> u8 = Vector256.Narrow(u16, u16).GetLower();
+                        Unsafe.WriteUnaligned(pDirRow + x, u8.AsUInt64().GetElement(0));
+                    }
+                }
+
+                for (; x < w; x++)
+                {
+                    float gx = pGx[x];
+                    float gy = pGy[x];
+                    pMagRow[x] = MathF.Sqrt(gx * gx + gy * gy);
+                    float ax = MathF.Abs(gx);
+                    float ay = MathF.Abs(gy);
+                    pDirRow[x] = ay <= ax * Tan22_5 ? (byte)0
+                               : ay >= ax * Tan67_5 ? (byte)2
+                               : (gx * gy >= 0f ? (byte)1 : (byte)3);
+                }
             }
         }
 
         // Stage 2: Non-Maximum Suppression + Double Threshold classification
-        // State stored in dst: 0 = suppressed, 128 = weak edge, 255 = strong edge
-        using var stackPool = new PooledScratch<int>(count);
-        Span<int> stack = stackPool.Span;
+        Span<int> stack = VisionArena.ThreadShared.AllocateSpan<int>(count);
         int sp = 0;
 
-        for (int y = 0; y < h; y++)
+        fixed (float* pMag = mag)
+        fixed (byte* pDir = dir)
+        fixed (int* pStack = stack)
         {
-            Span<byte> dRow = dst.GetRowBytes(y);
-            if (y == 0 || y == h - 1)
+            for (int y = 0; y < h; y++)
             {
-                dRow.Clear();
-                continue;
-            }
-
-            dRow[0] = 0;
-            dRow[w - 1] = 0;
-            int rowOff = y * w;
-
-            for (int x = 1; x < w - 1; x++)
-            {
-                int idx = rowOff + x;
-                float m = mag[idx];
-                if (m < lowThreshold)
+                Span<byte> dRow = dst.GetRowBytes(y);
+                if (y == 0 || y == h - 1)
                 {
-                    dRow[x] = 0;
+                    dRow.Clear();
                     continue;
                 }
 
-                float n1, n2;
-                switch (dir[idx])
-                {
-                    case 0: // Horizontal gradient -> vertical edge
-                        n1 = mag[idx - 1];
-                        n2 = mag[idx + 1];
-                        break;
-                    case 1: // 45 deg
-                        n1 = mag[idx - w + 1];
-                        n2 = mag[idx + w - 1];
-                        break;
-                    case 2: // 90 deg
-                        n1 = mag[idx - w];
-                        n2 = mag[idx + w];
-                        break;
-                    default: // 135 deg
-                        n1 = mag[idx - w - 1];
-                        n2 = mag[idx + w + 1];
-                        break;
-                }
+                dRow[0] = 0;
+                dRow[w - 1] = 0;
+                int rowOff = y * w;
 
-                if (m < n1 || m < n2)
+                for (int x = 1; x < w - 1; x++)
                 {
-                    dRow[x] = 0;
-                }
-                else if (m >= highThreshold)
-                {
-                    dRow[x] = 255;
-                    stack[sp++] = idx;
-                }
-                else
-                {
-                    dRow[x] = 128;
+                    int idx = rowOff + x;
+                    float m = pMag[idx];
+                    if (m < lowThreshold)
+                    {
+                        dRow[x] = 0;
+                        continue;
+                    }
+
+                    float n1, n2;
+                    switch (pDir[idx])
+                    {
+                        case 0:
+                            n1 = pMag[idx - 1];
+                            n2 = pMag[idx + 1];
+                            break;
+                        case 1:
+                            n1 = pMag[idx - w + 1];
+                            n2 = pMag[idx + w - 1];
+                            break;
+                        case 2:
+                            n1 = pMag[idx - w];
+                            n2 = pMag[idx + w];
+                            break;
+                        default:
+                            n1 = pMag[idx - w - 1];
+                            n2 = pMag[idx + w + 1];
+                            break;
+                    }
+
+                    if (m < n1 || m < n2)
+                    {
+                        dRow[x] = 0;
+                    }
+                    else if (m >= highThreshold)
+                    {
+                        dRow[x] = 255;
+                        pStack[sp++] = idx;
+                    }
+                    else
+                    {
+                        dRow[x] = 128;
+                    }
                 }
             }
-        }
 
-        // Stage 3: Iterative Hysteresis edge tracking
-        while (sp > 0)
-        {
-            int idx = stack[--sp];
-            int cx = idx % w;
-            int cy = idx / w;
-
-            for (int dy = -1; dy <= 1; dy++)
+            // Stage 3: Iterative Hysteresis edge tracking
+            while (sp > 0)
             {
-                int ny = cy + dy;
-                if ((uint)ny >= (uint)h) continue;
-                Span<byte> nRow = dst.GetRowBytes(ny);
-                for (int dx = -1; dx <= 1; dx++)
+                int idx = pStack[--sp];
+                int cx = idx % w;
+                int cy = idx / w;
+
+                for (int dy = -1; dy <= 1; dy++)
                 {
-                    if (dx == 0 && dy == 0) continue;
-                    int nx = cx + dx;
-                    if ((uint)nx >= (uint)w) continue;
-                    if (nRow[nx] == 128)
+                    int ny = cy + dy;
+                    if ((uint)ny >= (uint)h) continue;
+                    Span<byte> nRow = dst.GetRowBytes(ny);
+                    for (int dx = -1; dx <= 1; dx++)
                     {
-                        nRow[nx] = 255;
-                        stack[sp++] = ny * w + nx;
+                        if (dx == 0 && dy == 0) continue;
+                        int nx = cx + dx;
+                        if ((uint)nx >= (uint)w) continue;
+                        if (nRow[nx] == 128)
+                        {
+                            nRow[nx] = 255;
+                            pStack[sp++] = ny * w + nx;
+                        }
                     }
                 }
             }
         }
 
-        // Stage 4: Suppress remaining weak edges
+        // Stage 4: Suppress remaining weak edges via SIMD compare-select
         for (int y = 0; y < h; y++)
         {
             Span<byte> dRow = dst.GetRowBytes(y);
-            for (int x = 0; x < w; x++)
+            fixed (byte* pD = dRow)
             {
-                if (dRow[x] != 255)
-                    dRow[x] = 0;
+                int x = 0;
+                if (Vector512.IsHardwareAccelerated)
+                {
+                    Vector512<byte> v255 = Vector512.Create((byte)255);
+                    for (; x + 64 <= w; x += 64)
+                    {
+                        Vector512<byte> v = Unsafe.ReadUnaligned<Vector512<byte>>(pD + x);
+                        Unsafe.WriteUnaligned(pD + x, Vector512.Equals(v, v255) & v255);
+                    }
+                }
+                if (Vector256.IsHardwareAccelerated)
+                {
+                    Vector256<byte> v255 = Vector256.Create((byte)255);
+                    for (; x + 32 <= w; x += 32)
+                    {
+                        Vector256<byte> v = Unsafe.ReadUnaligned<Vector256<byte>>(pD + x);
+                        Unsafe.WriteUnaligned(pD + x, Vector256.Equals(v, v255) & v255);
+                    }
+                }
+                for (; x < w; x++)
+                {
+                    if (pD[x] != 255)
+                        pD[x] = 0;
+                }
             }
         }
     }

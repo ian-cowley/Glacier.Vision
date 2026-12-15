@@ -1,0 +1,53 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer SrcBuf { uint srcData[]; };
+layout(set = 0, binding = 1) writeonly buffer DstBuf { uint dstData[]; };
+
+layout(push_constant) uniform Params {
+    int width;
+    int height;
+    int srcStrideBytes;
+    int dstStrideBytes;
+    int radius;
+    float invTwoSigmaSq;
+} p;
+
+uint readByte(uint byteIdx) {
+    uint w = srcData[byteIdx >> 2u];
+    return (w >> ((byteIdx & 3u) * 8u)) & 0xFFu;
+}
+
+int clampEdge(int idx, int maxExcl) {
+    return idx < 0 ? 0 : (idx >= maxExcl ? maxExcl - 1 : idx);
+}
+
+void main() {
+    int x0 = int(gl_GlobalInvocationID.x * 4u);
+    int y = int(gl_GlobalInvocationID.y);
+    if (x0 >= p.width || y >= p.height) return;
+
+    uint packed = 0u;
+    for (int k = 0; k < 4; k++) {
+        int x = x0 + k;
+        if (x < p.width) {
+            float wSum = 0.0;
+            float vSum = 0.0;
+            for (int dy = -p.radius; dy <= p.radius; dy++) {
+                int sy = clampEdge(y + dy, p.height);
+                float wy = exp(-float(dy * dy) * p.invTwoSigmaSq);
+                for (int dx = -p.radius; dx <= p.radius; dx++) {
+                    int sx = clampEdge(x + dx, p.width);
+                    float w = wy * exp(-float(dx * dx) * p.invTwoSigmaSq);
+                    wSum += w;
+                    vSum += w * float(readByte(uint(sy) * uint(p.srcStrideBytes) + uint(sx)));
+                }
+            }
+            uint val = uint(clamp(int(floor(vSum / wSum + 0.5)), 0, 255));
+            packed |= (val << (uint(k) * 8u));
+        }
+    }
+
+    uint dstWordIdx = (uint(y) * uint(p.dstStrideBytes) + uint(x0)) >> 2u;
+    dstData[dstWordIdx] = packed;
+}

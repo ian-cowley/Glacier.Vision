@@ -46,8 +46,8 @@ public static class MorphologyOps
 
         int w = src.Width;
         int h = src.Height;
-        using var tmpPool = new PooledScratch<byte>(w * h);
-        var tmpView = new ImageView<Gray8>(System.Runtime.InteropServices.MemoryMarshal.Cast<byte, Gray8>(tmpPool.Span), w, h, w);
+        using var scope = VisionArena.ThreadShared.EnterScope();
+        var tmpView = VisionArena.ThreadShared.AllocateView<Gray8>(w, h);
         Erode(src, tmpView, radius, shape);
         Dilate(tmpView.AsReadOnly(), dst, radius, shape);
     }
@@ -62,8 +62,8 @@ public static class MorphologyOps
 
         int w = src.Width;
         int h = src.Height;
-        using var tmpPool = new PooledScratch<byte>(w * h);
-        var tmpView = new ImageView<Gray8>(System.Runtime.InteropServices.MemoryMarshal.Cast<byte, Gray8>(tmpPool.Span), w, h, w);
+        using var scope = VisionArena.ThreadShared.EnterScope();
+        var tmpView = VisionArena.ThreadShared.AllocateView<Gray8>(w, h);
         Dilate(src, tmpView, radius, shape);
         Erode(tmpView.AsReadOnly(), dst, radius, shape);
     }
@@ -78,10 +78,9 @@ public static class MorphologyOps
 
         int w = src.Width;
         int h = src.Height;
-        using var dilPool = new PooledScratch<byte>(w * h);
-        using var eroPool = new PooledScratch<byte>(w * h);
-        var dilView = new ImageView<Gray8>(System.Runtime.InteropServices.MemoryMarshal.Cast<byte, Gray8>(dilPool.Span), w, h, w);
-        var eroView = new ImageView<Gray8>(System.Runtime.InteropServices.MemoryMarshal.Cast<byte, Gray8>(eroPool.Span), w, h, w);
+        using var scope = VisionArena.ThreadShared.EnterScope();
+        var dilView = VisionArena.ThreadShared.AllocateView<Gray8>(w, h);
+        var eroView = VisionArena.ThreadShared.AllocateView<Gray8>(w, h);
 
         Dilate(src, dilView, radius, shape);
         Erode(src, eroView, radius, shape);
@@ -98,8 +97,8 @@ public static class MorphologyOps
 
         int w = src.Width;
         int h = src.Height;
-        using var openPool = new PooledScratch<byte>(w * h);
-        var openView = new ImageView<Gray8>(System.Runtime.InteropServices.MemoryMarshal.Cast<byte, Gray8>(openPool.Span), w, h, w);
+        using var scope = VisionArena.ThreadShared.EnterScope();
+        var openView = VisionArena.ThreadShared.AllocateView<Gray8>(w, h);
         Open(src, openView, radius, shape);
         SubtractClamped(src, openView.AsReadOnly(), dst);
     }
@@ -114,8 +113,8 @@ public static class MorphologyOps
 
         int w = src.Width;
         int h = src.Height;
-        using var closePool = new PooledScratch<byte>(w * h);
-        var closeView = new ImageView<Gray8>(System.Runtime.InteropServices.MemoryMarshal.Cast<byte, Gray8>(closePool.Span), w, h, w);
+        using var scope = VisionArena.ThreadShared.EnterScope();
+        var closeView = VisionArena.ThreadShared.AllocateView<Gray8>(w, h);
         Close(src, closeView, radius, shape);
         SubtractClamped(closeView.AsReadOnly(), src, dst);
     }
@@ -185,8 +184,8 @@ public static class MorphologyOps
     {
         int w = src.Width;
         int h = src.Height;
-        using var tempPool = new PooledScratch<byte>(w * h);
-        Span<byte> temp = tempPool.Span;
+        using var scope = VisionArena.ThreadShared.EnterScope();
+        Span<byte> temp = VisionArena.ThreadShared.AllocateSpan<byte>(w * h);
 
         // Horizontal pass
         for (int y = 0; y < h; y++)

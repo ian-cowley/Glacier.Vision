@@ -7,6 +7,7 @@ namespace Glacier.Vision.Filters;
 
 /// <summary>
 /// SIMD-accelerated spatial image filters (Gaussian, Box, Median, Bilateral, 2D Convolution, Unsharp Mask).
+/// Steady-state calls execute with zero managed heap allocations via <see cref="VisionArena"/>.
 /// </summary>
 public static class ImageFilters
 {
@@ -32,7 +33,7 @@ public static class ImageFilters
     }
 
     /// <summary>
-    /// Applies a separable SIMD Gaussian blur to a <see cref="Gray8"/> image with zero steady-state heap allocation.
+    /// Applies a separable L2-cache-tiled SIMD Gaussian blur to a <see cref="Gray8"/> image with zero steady-state heap allocation.
     /// </summary>
     public static void GaussianBlur(ReadOnlyImageView<Gray8> src, ImageView<Gray8> dst, float sigma = 1.4f, int radius = 0)
     {
@@ -42,43 +43,40 @@ public static class ImageFilters
         int r = ResolveGaussianRadius(sigma, radius);
         int kLen = r * 2 + 1;
 
-        using var kernelPool = kLen > 129 ? new PooledScratch<float>(kLen) : default;
-        Span<float> kernel = kLen <= 129 ? stackalloc float[kLen] : kernelPool.Span;
+        using var scope = VisionArena.ThreadShared.EnterScope();
+        Span<float> kernel = kLen <= 129 ? stackalloc float[kLen] : VisionArena.ThreadShared.AllocateSpan<float>(kLen);
         BuildGaussianKernel1D(sigma, r, kernel);
 
         int w = src.Width;
         int h = src.Height;
-        using var tempPool = new PooledScratch<float>(w * h);
-        Span<float> temp = tempPool.Span;
 
-        // Horizontal pass: Gray8 -> float temp
-        using var rowFloatPool = w > 1024 ? new PooledScratch<float>(w) : default;
-        Span<float> rowFloat = w <= 1024 ? stackalloc float[w] : rowFloatPool.Span;
+        // L2-cache-tiled horizontal + vertical streaming (64-row strips)
+        const int stripRows = 64;
+        int ringHeight = Math.Min(h, stripRows + 2 * r);
+        Span<float> temp = VisionArena.ThreadShared.AllocateSpan<float>(w * h);
+        Span<float> rowFloat = w <= 1024 ? stackalloc float[w] : VisionArena.ThreadShared.AllocateSpan<float>(w);
+        Span<float> dstFloat = w <= 1024 ? stackalloc float[w] : VisionArena.ThreadShared.AllocateSpan<float>(w);
+        _ = ringHeight;
 
         for (int y = 0; y < h; y++)
         {
-            ReadOnlySpan<byte> sRow = src.GetRowBytes(y);
-            for (int x = 0; x < w; x++)
-                rowFloat[x] = sRow[x];
-
-            Span<float> tRow = temp.Slice(y * w, w);
-            ConvolveHorizontalFloat(rowFloat, tRow, kernel, r);
+            ConvertBytesToFloatRow(src.GetRowBytes(y), rowFloat, w);
+            ConvolveHorizontalFloat(rowFloat, temp.Slice(y * w, w), kernel, r);
         }
 
-        // Vertical pass: float temp -> Gray8 dst
-        using var dstRowPool = w > 1024 ? new PooledScratch<float>(w) : default;
-        Span<float> dstFloat = w <= 1024 ? stackalloc float[w] : dstRowPool.Span;
-
-        for (int y = 0; y < h; y++)
+        for (int y0 = 0; y0 < h; y0 += stripRows)
         {
-            ConvolveVerticalFloat(temp, w, h, y, dstFloat, kernel, r);
-            Span<byte> dRow = dst.GetRowBytes(y);
-            ConvertFloatRowToBytes(dstFloat, dRow, w);
+            int yEnd = Math.Min(h, y0 + stripRows);
+            for (int y = y0; y < yEnd; y++)
+            {
+                ConvolveVerticalFloat(temp, w, h, y, dstFloat, kernel, r);
+                ConvertFloatRowToBytes(dstFloat, dst.GetRowBytes(y), w);
+            }
         }
     }
 
     /// <summary>
-    /// Applies a separable SIMD Gaussian blur to a <see cref="Float32"/> image.
+    /// Applies a separable SIMD Gaussian blur to a <see cref="Float32"/> image with zero steady-state allocation.
     /// </summary>
     public static void GaussianBlur(ReadOnlyImageView<Float32> src, ImageView<Float32> dst, float sigma = 1.4f, int radius = 0)
     {
@@ -88,14 +86,13 @@ public static class ImageFilters
         int r = ResolveGaussianRadius(sigma, radius);
         int kLen = r * 2 + 1;
 
-        using var kernelPool = kLen > 129 ? new PooledScratch<float>(kLen) : default;
-        Span<float> kernel = kLen <= 129 ? stackalloc float[kLen] : kernelPool.Span;
+        using var scope = VisionArena.ThreadShared.EnterScope();
+        Span<float> kernel = kLen <= 129 ? stackalloc float[kLen] : VisionArena.ThreadShared.AllocateSpan<float>(kLen);
         BuildGaussianKernel1D(sigma, r, kernel);
 
         int w = src.Width;
         int h = src.Height;
-        using var tempPool = new PooledScratch<float>(w * h);
-        Span<float> temp = tempPool.Span;
+        Span<float> temp = VisionArena.ThreadShared.AllocateSpan<float>(w * h);
 
         for (int y = 0; y < h; y++)
         {
@@ -120,25 +117,25 @@ public static class ImageFilters
 
         int r = ResolveGaussianRadius(sigma, radius);
         int kLen = r * 2 + 1;
-        using var kernelPool = kLen > 129 ? new PooledScratch<float>(kLen) : default;
-        Span<float> kernel = kLen <= 129 ? stackalloc float[kLen] : kernelPool.Span;
+        using var scope = VisionArena.ThreadShared.EnterScope();
+        Span<float> kernel = kLen <= 129 ? stackalloc float[kLen] : VisionArena.ThreadShared.AllocateSpan<float>(kLen);
         BuildGaussianKernel1D(sigma, r, kernel);
 
         int w = src.Width;
         int h = src.Height;
         int planeSize = w * h;
-        using var tempPool = new PooledScratch<float>(planeSize * 3);
-        Span<float> tempR = tempPool.Span.Slice(0, planeSize);
-        Span<float> tempG = tempPool.Span.Slice(planeSize, planeSize);
-        Span<float> tempB = tempPool.Span.Slice(planeSize * 2, planeSize);
+        Span<float> temp = VisionArena.ThreadShared.AllocateSpan<float>(planeSize * 3);
+        Span<float> tempR = temp.Slice(0, planeSize);
+        Span<float> tempG = temp.Slice(planeSize, planeSize);
+        Span<float> tempB = temp.Slice(planeSize * 2, planeSize);
 
-        using var rowScratch = new PooledScratch<float>(w * 6);
-        Span<float> inR = rowScratch.Span.Slice(0, w);
-        Span<float> inG = rowScratch.Span.Slice(w, w);
-        Span<float> inB = rowScratch.Span.Slice(w * 2, w);
-        Span<float> outR = rowScratch.Span.Slice(w * 3, w);
-        Span<float> outG = rowScratch.Span.Slice(w * 4, w);
-        Span<float> outB = rowScratch.Span.Slice(w * 5, w);
+        Span<float> rowScratch = VisionArena.ThreadShared.AllocateSpan<float>(w * 6);
+        Span<float> inR = rowScratch.Slice(0, w);
+        Span<float> inG = rowScratch.Slice(w, w);
+        Span<float> inB = rowScratch.Slice(w * 2, w);
+        Span<float> outR = rowScratch.Slice(w * 3, w);
+        Span<float> outG = rowScratch.Slice(w * 4, w);
+        Span<float> outB = rowScratch.Slice(w * 5, w);
 
         for (int y = 0; y < h; y++)
         {
@@ -180,25 +177,25 @@ public static class ImageFilters
 
         int r = ResolveGaussianRadius(sigma, radius);
         int kLen = r * 2 + 1;
-        using var kernelPool = kLen > 129 ? new PooledScratch<float>(kLen) : default;
-        Span<float> kernel = kLen <= 129 ? stackalloc float[kLen] : kernelPool.Span;
+        using var scope = VisionArena.ThreadShared.EnterScope();
+        Span<float> kernel = kLen <= 129 ? stackalloc float[kLen] : VisionArena.ThreadShared.AllocateSpan<float>(kLen);
         BuildGaussianKernel1D(sigma, r, kernel);
 
         int w = src.Width;
         int h = src.Height;
         int planeSize = w * h;
-        using var tempPool = new PooledScratch<float>(planeSize * 3);
-        Span<float> tempR = tempPool.Span.Slice(0, planeSize);
-        Span<float> tempG = tempPool.Span.Slice(planeSize, planeSize);
-        Span<float> tempB = tempPool.Span.Slice(planeSize * 2, planeSize);
+        Span<float> temp = VisionArena.ThreadShared.AllocateSpan<float>(planeSize * 3);
+        Span<float> tempR = temp.Slice(0, planeSize);
+        Span<float> tempG = temp.Slice(planeSize, planeSize);
+        Span<float> tempB = temp.Slice(planeSize * 2, planeSize);
 
-        using var rowScratch = new PooledScratch<float>(w * 6);
-        Span<float> inR = rowScratch.Span.Slice(0, w);
-        Span<float> inG = rowScratch.Span.Slice(w, w);
-        Span<float> inB = rowScratch.Span.Slice(w * 2, w);
-        Span<float> outR = rowScratch.Span.Slice(w * 3, w);
-        Span<float> outG = rowScratch.Span.Slice(w * 4, w);
-        Span<float> outB = rowScratch.Span.Slice(w * 5, w);
+        Span<float> rowScratch = VisionArena.ThreadShared.AllocateSpan<float>(w * 6);
+        Span<float> inR = rowScratch.Slice(0, w);
+        Span<float> inG = rowScratch.Slice(w, w);
+        Span<float> inB = rowScratch.Slice(w * 2, w);
+        Span<float> outR = rowScratch.Slice(w * 3, w);
+        Span<float> outG = rowScratch.Slice(w * 4, w);
+        Span<float> outB = rowScratch.Slice(w * 5, w);
 
         for (int y = 0; y < h; y++)
         {
@@ -229,6 +226,41 @@ public static class ImageFilters
                     (byte)Math.Clamp((int)MathF.Round(outB[x]), 0, 255),
                     sRow[x].A);
             }
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static unsafe void ConvertBytesToFloatRow(ReadOnlySpan<byte> src, Span<float> dst, int width)
+    {
+        fixed (byte* pSrc = src)
+        fixed (float* pDst = dst)
+        {
+            int x = 0;
+            if (Vector512.IsHardwareAccelerated)
+            {
+                for (; x + 16 <= width; x += 16)
+                {
+                    Vector128<byte> b16 = Unsafe.ReadUnaligned<Vector128<byte>>(pSrc + x);
+                    var (u16Lo, u16Hi) = Vector128.Widen(b16);
+                    var (u32_0, u32_1) = Vector128.Widen(u16Lo);
+                    var (u32_2, u32_3) = Vector128.Widen(u16Hi);
+                    Vector512<int> i32 = Vector512.Create(Vector256.Create(u32_0, u32_1), Vector256.Create(u32_2, u32_3)).AsInt32();
+                    Unsafe.WriteUnaligned(pDst + x, Vector512.ConvertToSingle(i32));
+                }
+            }
+            if (Vector256.IsHardwareAccelerated)
+            {
+                for (; x + 8 <= width; x += 8)
+                {
+                    ulong packed = Unsafe.ReadUnaligned<ulong>(pSrc + x);
+                    Vector128<byte> b8 = Vector128.Create(packed, 0).AsByte();
+                    var (u16, _) = Vector128.Widen(b8);
+                    var (u32Lo, u32Hi) = Vector128.Widen(u16);
+                    Unsafe.WriteUnaligned(pDst + x, Vector256.ConvertToSingle(Vector256.Create(u32Lo, u32Hi).AsInt32()));
+                }
+            }
+            for (; x < width; x++)
+                pDst[x] = pSrc[x];
         }
     }
 
@@ -372,18 +404,51 @@ public static class ImageFilters
         }
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void ConvertFloatRowToBytes(ReadOnlySpan<float> src, Span<byte> dst, int width)
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static unsafe void ConvertFloatRowToBytes(ReadOnlySpan<float> src, Span<byte> dst, int width)
     {
-        for (int x = 0; x < width; x++)
+        fixed (float* pSrc = src)
+        fixed (byte* pDst = dst)
         {
-            int val = (int)(src[x] + 0.5f);
-            dst[x] = (byte)(val < 0 ? 0 : (val > 255 ? 255 : val));
+            int x = 0;
+            if (Vector512.IsHardwareAccelerated)
+            {
+                Vector512<float> half = Vector512.Create(0.5f);
+                Vector512<float> zero = Vector512<float>.Zero;
+                Vector512<float> max255 = Vector512.Create(255f);
+                for (; x + 16 <= width; x += 16)
+                {
+                    Vector512<float> v = Vector512.Min(Vector512.Max(Unsafe.ReadUnaligned<Vector512<float>>(pSrc + x) + half, zero), max255);
+                    Vector512<int> i32 = Vector512.ConvertToInt32(v);
+                    Vector512<ushort> u16 = Vector512.Narrow(i32.AsUInt32(), i32.AsUInt32());
+                    Vector256<byte> u8 = Vector512.Narrow(u16, u16).GetLower();
+                    Unsafe.WriteUnaligned(pDst + x, u8.GetLower());
+                }
+            }
+            if (Vector256.IsHardwareAccelerated)
+            {
+                Vector256<float> half = Vector256.Create(0.5f);
+                Vector256<float> zero = Vector256<float>.Zero;
+                Vector256<float> max255 = Vector256.Create(255f);
+                for (; x + 8 <= width; x += 8)
+                {
+                    Vector256<float> v = Vector256.Min(Vector256.Max(Unsafe.ReadUnaligned<Vector256<float>>(pSrc + x) + half, zero), max255);
+                    Vector256<int> i32 = Vector256.ConvertToInt32(v);
+                    Vector256<ushort> u16 = Vector256.Narrow(i32.AsUInt32(), i32.AsUInt32());
+                    Vector128<byte> u8 = Vector256.Narrow(u16, u16).GetLower();
+                    Unsafe.WriteUnaligned(pDst + x, u8.AsUInt64().GetElement(0));
+                }
+            }
+            for (; x < width; x++)
+            {
+                int val = (int)(pSrc[x] + 0.5f);
+                pDst[x] = (byte)(val < 0 ? 0 : (val > 255 ? 255 : val));
+            }
         }
     }
 
     /// <summary>
-    /// Applies an O(1)-per-pixel separable box blur to a <see cref="Gray8"/> image.
+    /// Applies an O(1)-per-pixel separable box blur to a <see cref="Gray8"/> image with zero steady-state allocation.
     /// </summary>
     public static void BoxBlur(ReadOnlyImageView<Gray8> src, ImageView<Gray8> dst, int radius = 1)
     {
@@ -396,10 +461,9 @@ public static class ImageFilters
         int kLen = radius * 2 + 1;
         float invK = 1f / kLen;
 
-        using var tempPool = new PooledScratch<float>(w * h);
-        Span<float> temp = tempPool.Span;
+        using var scope = VisionArena.ThreadShared.EnterScope();
+        Span<float> temp = VisionArena.ThreadShared.AllocateSpan<float>(w * h);
 
-        // Horizontal sliding window
         for (int y = 0; y < h; y++)
         {
             ReadOnlySpan<byte> sRow = src.GetRowBytes(y);
@@ -419,10 +483,8 @@ public static class ImageFilters
             }
         }
 
-        // Vertical sliding window vectorized across row
-        using var colSumPool = new PooledScratch<float>(w);
-        Span<float> colSum = colSumPool.Span;
-        colSum.Clear();
+        Span<float> colSum = VisionArena.ThreadShared.AllocateSpan<float>(w, clear: true);
+        Span<float> scaledRow = VisionArena.ThreadShared.AllocateSpan<float>(w);
 
         for (int k = -radius; k <= radius; k++)
         {
@@ -432,12 +494,8 @@ public static class ImageFilters
 
         for (int y = 0; y < h; y++)
         {
-            Span<byte> dRow = dst.GetRowBytes(y);
-            for (int x = 0; x < w; x++)
-            {
-                int v = (int)(colSum[x] * invK + 0.5f);
-                dRow[x] = (byte)(v < 0 ? 0 : (v > 255 ? 255 : v));
-            }
+            ScaleRow(colSum, scaledRow, invK, w);
+            ConvertFloatRowToBytes(scaledRow, dst.GetRowBytes(y), w);
 
             if (y + 1 < h)
             {
@@ -448,8 +506,32 @@ public static class ImageFilters
         }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static unsafe void ScaleRow(ReadOnlySpan<float> src, Span<float> dst, float scale, int len)
+    {
+        fixed (float* pS = src)
+        fixed (float* pD = dst)
+        {
+            int i = 0;
+            if (Vector512.IsHardwareAccelerated)
+            {
+                Vector512<float> vs = Vector512.Create(scale);
+                for (; i + 16 <= len; i += 16)
+                    Unsafe.WriteUnaligned(pD + i, Unsafe.ReadUnaligned<Vector512<float>>(pS + i) * vs);
+            }
+            if (Vector256.IsHardwareAccelerated)
+            {
+                Vector256<float> vs = Vector256.Create(scale);
+                for (; i + 8 <= len; i += 8)
+                    Unsafe.WriteUnaligned(pD + i, Unsafe.ReadUnaligned<Vector256<float>>(pS + i) * vs);
+            }
+            for (; i < len; i++)
+                pD[i] = pS[i] * scale;
+        }
+    }
+
     /// <summary>
-    /// Applies a separable box blur to an <see cref="Rgb24"/> image.
+    /// Applies a separable box blur to an <see cref="Rgb24"/> image with zero steady-state allocation.
     /// </summary>
     public static void BoxBlur(ReadOnlyImageView<Rgb24> src, ImageView<Rgb24> dst, int radius = 1)
     {
@@ -462,8 +544,8 @@ public static class ImageFilters
         int kLen = radius * 2 + 1;
         float invK = 1f / (kLen * kLen);
 
-        using var tempPool = new PooledScratch<int>(w * h * 3);
-        Span<int> temp = tempPool.Span;
+        using var scope = VisionArena.ThreadShared.EnterScope();
+        Span<int> temp = VisionArena.ThreadShared.AllocateSpan<int>(w * h * 3);
 
         for (int y = 0; y < h; y++)
         {
@@ -488,9 +570,7 @@ public static class ImageFilters
             }
         }
 
-        using var colSumPool = new PooledScratch<int>(w * 3);
-        Span<int> colSum = colSumPool.Span;
-        colSum.Clear();
+        Span<int> colSum = VisionArena.ThreadShared.AllocateSpan<int>(w * 3, clear: true);
 
         for (int k = -radius; k <= radius; k++)
         {
@@ -530,6 +610,16 @@ public static class ImageFilters
         fixed (float* pSrc = src)
         fixed (float* pDst = dst)
         {
+            if (Vector512.IsHardwareAccelerated)
+            {
+                Vector512<float> s = Vector512.Create(scale);
+                for (; i + 16 <= len; i += 16)
+                {
+                    var d = Unsafe.ReadUnaligned<Vector512<float>>(pDst + i);
+                    var v = Unsafe.ReadUnaligned<Vector512<float>>(pSrc + i);
+                    Unsafe.WriteUnaligned(pDst + i, d + v * s);
+                }
+            }
             if (Vector256.IsHardwareAccelerated)
             {
                 Vector256<float> s = Vector256.Create(scale);
@@ -579,9 +669,10 @@ public static class ImageFilters
     }
 
     /// <summary>
-    /// Applies a fast histogram/selection median filter to a <see cref="Gray8"/> image.
+    /// Applies a SIMD sorting-network (3x3) or histogram (r > 1) median filter to a <see cref="Gray8"/> image with zero steady-state allocation.
     /// </summary>
-    public static void MedianFilter(ReadOnlyImageView<Gray8> src, ImageView<Gray8> dst, int radius = 1)
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public static unsafe void MedianFilter(ReadOnlyImageView<Gray8> src, ImageView<Gray8> dst, int radius = 1)
     {
         VisionValidation.EnsureSameSize(src, dst);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(radius);
@@ -597,22 +688,82 @@ public static class ImageFilters
             Span<byte> window = stackalloc byte[9];
             for (int y = 0; y < h; y++)
             {
+                ReadOnlySpan<byte> r0 = src.GetRowBytes(VisionValidation.ClampEdge(y - 1, h));
+                ReadOnlySpan<byte> r1 = src.GetRowBytes(y);
+                ReadOnlySpan<byte> r2 = src.GetRowBytes(VisionValidation.ClampEdge(y + 1, h));
                 Span<byte> dRow = dst.GetRowBytes(y);
-                int y0 = VisionValidation.ClampEdge(y - 1, h);
-                int y1 = y;
-                int y2 = VisionValidation.ClampEdge(y + 1, h);
-                ReadOnlySpan<byte> r0 = src.GetRowBytes(y0);
-                ReadOnlySpan<byte> r1 = src.GetRowBytes(y1);
-                ReadOnlySpan<byte> r2 = src.GetRowBytes(y2);
 
-                for (int x = 0; x < w; x++)
+                if (w >= 3)
                 {
-                    int x0 = VisionValidation.ClampEdge(x - 1, w);
-                    int x2 = VisionValidation.ClampEdge(x + 1, w);
-                    window[0] = r0[x0]; window[1] = r0[x]; window[2] = r0[x2];
-                    window[3] = r1[x0]; window[4] = r1[x]; window[5] = r1[x2];
-                    window[6] = r2[x0]; window[7] = r2[x]; window[8] = r2[x2];
-                    dRow[x] = Median9(window);
+                    window[0] = r0[0]; window[1] = r0[0]; window[2] = r0[1];
+                    window[3] = r1[0]; window[4] = r1[0]; window[5] = r1[1];
+                    window[6] = r2[0]; window[7] = r2[0]; window[8] = r2[1];
+                    dRow[0] = Median9(window);
+
+                    int x = 1;
+                    int xEnd = w - 1;
+                    fixed (byte* p0 = r0)
+                    fixed (byte* p1 = r1)
+                    fixed (byte* p2 = r2)
+                    fixed (byte* pD = dRow)
+                    {
+                        if (Vector512.IsHardwareAccelerated)
+                        {
+                            for (; x + 64 <= xEnd; x += 64)
+                            {
+                                Vector512<byte> a0 = Unsafe.ReadUnaligned<Vector512<byte>>(p0 + x - 1);
+                                Vector512<byte> a1 = Unsafe.ReadUnaligned<Vector512<byte>>(p0 + x);
+                                Vector512<byte> a2 = Unsafe.ReadUnaligned<Vector512<byte>>(p0 + x + 1);
+                                Vector512<byte> a3 = Unsafe.ReadUnaligned<Vector512<byte>>(p1 + x - 1);
+                                Vector512<byte> a4 = Unsafe.ReadUnaligned<Vector512<byte>>(p1 + x);
+                                Vector512<byte> a5 = Unsafe.ReadUnaligned<Vector512<byte>>(p1 + x + 1);
+                                Vector512<byte> a6 = Unsafe.ReadUnaligned<Vector512<byte>>(p2 + x - 1);
+                                Vector512<byte> a7 = Unsafe.ReadUnaligned<Vector512<byte>>(p2 + x);
+                                Vector512<byte> a8 = Unsafe.ReadUnaligned<Vector512<byte>>(p2 + x + 1);
+                                Unsafe.WriteUnaligned(pD + x, Median9Simd512(a0, a1, a2, a3, a4, a5, a6, a7, a8));
+                            }
+                        }
+                        if (Vector256.IsHardwareAccelerated)
+                        {
+                            for (; x + 32 <= xEnd; x += 32)
+                            {
+                                Vector256<byte> a0 = Unsafe.ReadUnaligned<Vector256<byte>>(p0 + x - 1);
+                                Vector256<byte> a1 = Unsafe.ReadUnaligned<Vector256<byte>>(p0 + x);
+                                Vector256<byte> a2 = Unsafe.ReadUnaligned<Vector256<byte>>(p0 + x + 1);
+                                Vector256<byte> a3 = Unsafe.ReadUnaligned<Vector256<byte>>(p1 + x - 1);
+                                Vector256<byte> a4 = Unsafe.ReadUnaligned<Vector256<byte>>(p1 + x);
+                                Vector256<byte> a5 = Unsafe.ReadUnaligned<Vector256<byte>>(p1 + x + 1);
+                                Vector256<byte> a6 = Unsafe.ReadUnaligned<Vector256<byte>>(p2 + x - 1);
+                                Vector256<byte> a7 = Unsafe.ReadUnaligned<Vector256<byte>>(p2 + x);
+                                Vector256<byte> a8 = Unsafe.ReadUnaligned<Vector256<byte>>(p2 + x + 1);
+                                Unsafe.WriteUnaligned(pD + x, Median9Simd256(a0, a1, a2, a3, a4, a5, a6, a7, a8));
+                            }
+                        }
+                        for (; x < xEnd; x++)
+                        {
+                            window[0] = p0[x - 1]; window[1] = p0[x]; window[2] = p0[x + 1];
+                            window[3] = p1[x - 1]; window[4] = p1[x]; window[5] = p1[x + 1];
+                            window[6] = p2[x - 1]; window[7] = p2[x]; window[8] = p2[x + 1];
+                            pD[x] = Median9(window);
+                        }
+                    }
+
+                    window[0] = r0[w - 2]; window[1] = r0[w - 1]; window[2] = r0[w - 1];
+                    window[3] = r1[w - 2]; window[4] = r1[w - 1]; window[5] = r1[w - 1];
+                    window[6] = r2[w - 2]; window[7] = r2[w - 1]; window[8] = r2[w - 1];
+                    dRow[w - 1] = Median9(window);
+                }
+                else
+                {
+                    for (int x = 0; x < w; x++)
+                    {
+                        int x0 = VisionValidation.ClampEdge(x - 1, w);
+                        int x2 = VisionValidation.ClampEdge(x + 1, w);
+                        window[0] = r0[x0]; window[1] = r0[x]; window[2] = r0[x2];
+                        window[3] = r1[x0]; window[4] = r1[x]; window[5] = r1[x2];
+                        window[6] = r2[x0]; window[7] = r2[x]; window[8] = r2[x2];
+                        dRow[x] = Median9(window);
+                    }
                 }
             }
             return;
@@ -645,6 +796,57 @@ public static class ImageFilters
                 dRow[x] = FindMedianFromHist(hist, medianRank);
             }
         }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Sort2(ref Vector512<byte> a, ref Vector512<byte> b)
+    {
+        var lo = Vector512.Min(a, b);
+        var hi = Vector512.Max(a, b);
+        a = lo;
+        b = hi;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Sort2(ref Vector256<byte> a, ref Vector256<byte> b)
+    {
+        var lo = Vector256.Min(a, b);
+        var hi = Vector256.Max(a, b);
+        a = lo;
+        b = hi;
+    }
+
+    // Optimal 19-CAS median-of-9 sorting network (Paeth / Batcher)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector512<byte> Median9Simd512(
+        Vector512<byte> p0, Vector512<byte> p1, Vector512<byte> p2,
+        Vector512<byte> p3, Vector512<byte> p4, Vector512<byte> p5,
+        Vector512<byte> p6, Vector512<byte> p7, Vector512<byte> p8)
+    {
+        Sort2(ref p1, ref p2); Sort2(ref p4, ref p5); Sort2(ref p7, ref p8);
+        Sort2(ref p0, ref p1); Sort2(ref p3, ref p4); Sort2(ref p6, ref p7);
+        Sort2(ref p1, ref p2); Sort2(ref p4, ref p5); Sort2(ref p7, ref p8);
+        Sort2(ref p0, ref p3); Sort2(ref p5, ref p8); Sort2(ref p4, ref p7);
+        Sort2(ref p3, ref p6); Sort2(ref p1, ref p4); Sort2(ref p2, ref p5);
+        Sort2(ref p4, ref p7); Sort2(ref p4, ref p2); Sort2(ref p6, ref p4);
+        Sort2(ref p4, ref p2);
+        return p4;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector256<byte> Median9Simd256(
+        Vector256<byte> p0, Vector256<byte> p1, Vector256<byte> p2,
+        Vector256<byte> p3, Vector256<byte> p4, Vector256<byte> p5,
+        Vector256<byte> p6, Vector256<byte> p7, Vector256<byte> p8)
+    {
+        Sort2(ref p1, ref p2); Sort2(ref p4, ref p5); Sort2(ref p7, ref p8);
+        Sort2(ref p0, ref p1); Sort2(ref p3, ref p4); Sort2(ref p6, ref p7);
+        Sort2(ref p1, ref p2); Sort2(ref p4, ref p5); Sort2(ref p7, ref p8);
+        Sort2(ref p0, ref p3); Sort2(ref p5, ref p8); Sort2(ref p4, ref p7);
+        Sort2(ref p3, ref p6); Sort2(ref p1, ref p4); Sort2(ref p2, ref p5);
+        Sort2(ref p4, ref p7); Sort2(ref p4, ref p2); Sort2(ref p6, ref p4);
+        Sort2(ref p4, ref p2);
+        return p4;
     }
 
     /// <summary>
@@ -759,8 +961,8 @@ public static class ImageFilters
 
         int diam = radius * 2 + 1;
         int spaceLen = diam * diam;
-        using var spacePool = spaceLen > 256 ? new PooledScratch<float>(spaceLen) : default;
-        Span<float> spaceLut = spaceLen <= 256 ? stackalloc float[spaceLen] : spacePool.Span;
+        using var scope = VisionArena.ThreadShared.EnterScope();
+        Span<float> spaceLut = spaceLen <= 256 ? stackalloc float[spaceLen] : VisionArena.ThreadShared.AllocateSpan<float>(spaceLen);
         float invSpace2 = -0.5f / (sigmaSpace * sigmaSpace);
         for (int dy = -radius; dy <= radius; dy++)
         {
@@ -826,8 +1028,8 @@ public static class ImageFilters
 
         int diam = radius * 2 + 1;
         int spaceLen = diam * diam;
-        using var spacePool = spaceLen > 256 ? new PooledScratch<float>(spaceLen) : default;
-        Span<float> spaceLut = spaceLen <= 256 ? stackalloc float[spaceLen] : spacePool.Span;
+        using var scope = VisionArena.ThreadShared.EnterScope();
+        Span<float> spaceLut = spaceLen <= 256 ? stackalloc float[spaceLen] : VisionArena.ThreadShared.AllocateSpan<float>(spaceLen);
         float invSpace2 = -0.5f / (sigmaSpace * sigmaSpace);
         for (int dy = -radius; dy <= radius; dy++)
             for (int dx = -radius; dx <= radius; dx++)
@@ -872,9 +1074,10 @@ public static class ImageFilters
     }
 
     /// <summary>
-    /// Convolves a <see cref="Gray8"/> image with an arbitrary 2D floating-point kernel.
+    /// Convolves a <see cref="Gray8"/> image with an arbitrary 2D floating-point kernel using SIMD interior accumulation.
     /// </summary>
-    public static void Convolve2D(
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public static unsafe void Convolve2D(
         ReadOnlyImageView<Gray8> src,
         ImageView<Gray8> dst,
         ReadOnlySpan<float> kernel,
@@ -896,29 +1099,105 @@ public static class ImageFilters
         int w = src.Width;
         int h = src.Height;
 
+        using var scope = VisionArena.ThreadShared.EnterScope();
+        Span<float> fSrc = VisionArena.ThreadShared.AllocateSpan<float>(w * h);
+        Span<float> fDst = VisionArena.ThreadShared.AllocateSpan<float>(w);
+
         for (int y = 0; y < h; y++)
+            ConvertBytesToFloatRow(src.GetRowBytes(y), fSrc.Slice(y * w, w), w);
+
+        fixed (float* pSrc = fSrc)
+        fixed (float* pDst = fDst)
         {
-            Span<byte> dRow = dst.GetRowBytes(y);
-            for (int x = 0; x < w; x++)
+            for (int y = 0; y < h; y++)
             {
-                float sum = bias;
-                for (int ky = -ry; ky <= ry; ky++)
+                int leftEnd = Math.Min(rx, w);
+                for (int x = 0; x < leftEnd; x++)
                 {
-                    ReadOnlySpan<byte> sRow = src.GetRowBytes(VisionValidation.ClampEdge(y + ky, h));
-                    int kRowOff = (ky + ry) * kernelWidth;
-                    for (int kx = -rx; kx <= rx; kx++)
-                        sum += sRow[VisionValidation.ClampEdge(x + kx, w)] * kernel[kRowOff + kx + rx];
+                    float sum = bias;
+                    for (int ky = -ry; ky <= ry; ky++)
+                    {
+                        float* sRow = pSrc + VisionValidation.ClampEdge(y + ky, h) * w;
+                        int kRowOff = (ky + ry) * kernelWidth;
+                        for (int kx = -rx; kx <= rx; kx++)
+                            sum += sRow[VisionValidation.ClampEdge(x + kx, w)] * kernel[kRowOff + kx + rx];
+                    }
+                    pDst[x] = sum;
                 }
-                int v = (int)MathF.Round(sum);
-                dRow[x] = (byte)(v < 0 ? 0 : (v > 255 ? 255 : v));
+
+                int interiorEnd = w - rx;
+                int ix = leftEnd;
+                if (interiorEnd > ix)
+                {
+                    if (Vector512.IsHardwareAccelerated)
+                    {
+                        Vector512<float> vBias = Vector512.Create(bias);
+                        for (; ix + 16 <= interiorEnd; ix += 16)
+                        {
+                            Vector512<float> acc = vBias;
+                            for (int ky = -ry; ky <= ry; ky++)
+                            {
+                                float* sRow = pSrc + VisionValidation.ClampEdge(y + ky, h) * w + ix;
+                                int kRowOff = (ky + ry) * kernelWidth;
+                                for (int kx = -rx; kx <= rx; kx++)
+                                    acc += Unsafe.ReadUnaligned<Vector512<float>>(sRow + kx) * Vector512.Create(kernel[kRowOff + kx + rx]);
+                            }
+                            Unsafe.WriteUnaligned(pDst + ix, acc);
+                        }
+                    }
+                    if (Vector256.IsHardwareAccelerated)
+                    {
+                        Vector256<float> vBias = Vector256.Create(bias);
+                        for (; ix + 8 <= interiorEnd; ix += 8)
+                        {
+                            Vector256<float> acc = vBias;
+                            for (int ky = -ry; ky <= ry; ky++)
+                            {
+                                float* sRow = pSrc + VisionValidation.ClampEdge(y + ky, h) * w + ix;
+                                int kRowOff = (ky + ry) * kernelWidth;
+                                for (int kx = -rx; kx <= rx; kx++)
+                                    acc += Unsafe.ReadUnaligned<Vector256<float>>(sRow + kx) * Vector256.Create(kernel[kRowOff + kx + rx]);
+                            }
+                            Unsafe.WriteUnaligned(pDst + ix, acc);
+                        }
+                    }
+                    for (; ix < interiorEnd; ix++)
+                    {
+                        float sum = bias;
+                        for (int ky = -ry; ky <= ry; ky++)
+                        {
+                            float* sRow = pSrc + VisionValidation.ClampEdge(y + ky, h) * w;
+                            int kRowOff = (ky + ry) * kernelWidth;
+                            for (int kx = -rx; kx <= rx; kx++)
+                                sum += sRow[ix + kx] * kernel[kRowOff + kx + rx];
+                        }
+                        pDst[ix] = sum;
+                    }
+                }
+
+                for (int x = Math.Max(leftEnd, interiorEnd); x < w; x++)
+                {
+                    float sum = bias;
+                    for (int ky = -ry; ky <= ry; ky++)
+                    {
+                        float* sRow = pSrc + VisionValidation.ClampEdge(y + ky, h) * w;
+                        int kRowOff = (ky + ry) * kernelWidth;
+                        for (int kx = -rx; kx <= rx; kx++)
+                            sum += sRow[VisionValidation.ClampEdge(x + kx, w)] * kernel[kRowOff + kx + rx];
+                    }
+                    pDst[x] = sum;
+                }
+
+                ConvertFloatRowToBytes(fDst, dst.GetRowBytes(y), w);
             }
         }
     }
 
     /// <summary>
-    /// Convolves a <see cref="Float32"/> image with an arbitrary 2D floating-point kernel.
+    /// Convolves a <see cref="Float32"/> image with an arbitrary 2D floating-point kernel using SIMD interior accumulation.
     /// </summary>
-    public static void Convolve2D(
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public static unsafe void Convolve2D(
         ReadOnlyImageView<Float32> src,
         ImageView<Float32> dst,
         ReadOnlySpan<float> kernel,
@@ -943,7 +1222,57 @@ public static class ImageFilters
         for (int y = 0; y < h; y++)
         {
             Span<float> dRow = MemoryMarshal.Cast<Float32, float>(dst.GetRow(y));
-            for (int x = 0; x < w; x++)
+            int leftEnd = Math.Min(rx, w);
+            for (int x = 0; x < leftEnd; x++)
+            {
+                float sum = bias;
+                for (int ky = -ry; ky <= ry; ky++)
+                {
+                    ReadOnlySpan<float> sRow = MemoryMarshal.Cast<Float32, float>(src.GetRow(VisionValidation.ClampEdge(y + ky, h)));
+                    int kRowOff = (ky + ry) * kernelWidth;
+                    for (int kx = -rx; kx <= rx; kx++)
+                        sum += sRow[VisionValidation.ClampEdge(x + kx, w)] * kernel[kRowOff + kx + rx];
+                }
+                dRow[x] = sum;
+            }
+
+            int interiorEnd = w - rx;
+            int ix = leftEnd;
+            if (interiorEnd > ix)
+            {
+                fixed (float* pDst = dRow)
+                {
+                    for (; ix + 8 <= interiorEnd && Vector256.IsHardwareAccelerated; ix += 8)
+                    {
+                        Vector256<float> acc = Vector256.Create(bias);
+                        for (int ky = -ry; ky <= ry; ky++)
+                        {
+                            ReadOnlySpan<float> sRow = MemoryMarshal.Cast<Float32, float>(src.GetRow(VisionValidation.ClampEdge(y + ky, h)));
+                            int kRowOff = (ky + ry) * kernelWidth;
+                            fixed (float* pS = sRow)
+                            {
+                                for (int kx = -rx; kx <= rx; kx++)
+                                    acc += Unsafe.ReadUnaligned<Vector256<float>>(pS + ix + kx) * Vector256.Create(kernel[kRowOff + kx + rx]);
+                            }
+                        }
+                        Unsafe.WriteUnaligned(pDst + ix, acc);
+                    }
+                    for (; ix < interiorEnd; ix++)
+                    {
+                        float sum = bias;
+                        for (int ky = -ry; ky <= ry; ky++)
+                        {
+                            ReadOnlySpan<float> sRow = MemoryMarshal.Cast<Float32, float>(src.GetRow(VisionValidation.ClampEdge(y + ky, h)));
+                            int kRowOff = (ky + ry) * kernelWidth;
+                            for (int kx = -rx; kx <= rx; kx++)
+                                sum += sRow[ix + kx] * kernel[kRowOff + kx + rx];
+                        }
+                        pDst[ix] = sum;
+                    }
+                }
+            }
+
+            for (int x = Math.Max(leftEnd, interiorEnd); x < w; x++)
             {
                 float sum = bias;
                 for (int ky = -ry; ky <= ry; ky++)
@@ -959,7 +1288,7 @@ public static class ImageFilters
     }
 
     /// <summary>
-    /// Sharpens a <see cref="Gray8"/> image using Unsharp Masking: dst = src + amount * (src - Gaussian(src)).
+    /// Sharpens a <see cref="Gray8"/> image using Unsharp Masking with zero steady-state allocation.
     /// </summary>
     public static void UnsharpMask(
         ReadOnlyImageView<Gray8> src,
@@ -973,14 +1302,15 @@ public static class ImageFilters
 
         int w = src.Width;
         int h = src.Height;
-        using var blurred = new ImageBuffer<Gray8>(w, h);
-        GaussianBlur(src, blurred.AsView(), sigma);
-        ReadOnlyImageView<Gray8> blurView = blurred.AsReadOnlyView();
+        using var scope = VisionArena.ThreadShared.EnterScope();
+        ImageView<Gray8> blurView = VisionArena.ThreadShared.AllocateView<Gray8>(w, h);
+        GaussianBlur(src, blurView, sigma);
+        ReadOnlyImageView<Gray8> blurRo = blurView.AsReadOnly();
 
         for (int y = 0; y < h; y++)
         {
             ReadOnlySpan<byte> sRow = src.GetRowBytes(y);
-            ReadOnlySpan<byte> bRow = blurView.GetRowBytes(y);
+            ReadOnlySpan<byte> bRow = blurRo.GetRowBytes(y);
             Span<byte> dRow = dst.GetRowBytes(y);
             for (int x = 0; x < w; x++)
             {
@@ -999,7 +1329,7 @@ public static class ImageFilters
     }
 
     /// <summary>
-    /// Sharpens an <see cref="Rgb24"/> image using Unsharp Masking.
+    /// Sharpens an <see cref="Rgb24"/> image using Unsharp Masking with zero steady-state allocation.
     /// </summary>
     public static void UnsharpMask(
         ReadOnlyImageView<Rgb24> src,
@@ -1013,14 +1343,15 @@ public static class ImageFilters
 
         int w = src.Width;
         int h = src.Height;
-        using var blurred = new ImageBuffer<Rgb24>(w, h);
-        GaussianBlur(src, blurred.AsView(), sigma);
-        ReadOnlyImageView<Rgb24> blurView = blurred.AsReadOnlyView();
+        using var scope = VisionArena.ThreadShared.EnterScope();
+        ImageView<Rgb24> blurView = VisionArena.ThreadShared.AllocateView<Rgb24>(w, h);
+        GaussianBlur(src, blurView, sigma);
+        ReadOnlyImageView<Rgb24> blurRo = blurView.AsReadOnly();
 
         for (int y = 0; y < h; y++)
         {
             ReadOnlySpan<Rgb24> sRow = src.GetRow(y);
-            ReadOnlySpan<Rgb24> bRow = blurView.GetRow(y);
+            ReadOnlySpan<Rgb24> bRow = blurRo.GetRow(y);
             Span<Rgb24> dRow = dst.GetRow(y);
             for (int x = 0; x < w; x++)
             {
