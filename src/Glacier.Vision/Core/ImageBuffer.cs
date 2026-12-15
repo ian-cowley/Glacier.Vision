@@ -12,7 +12,13 @@ public enum PixelFormat : byte
     Gray8 = 0,
     Rgb24 = 1,
     Rgba32 = 2,
-    Float32 = 3
+    Float32 = 3,
+    Bgr24 = 4,
+    Bgra32 = 5,
+    Gray16 = 6,
+    Float16 = 7,
+    Int32 = 8,
+    Nv12 = 9
 }
 
 /// <summary>
@@ -32,6 +38,22 @@ public readonly record struct Gray8(byte Value)
 }
 
 /// <summary>
+/// 16-bit unsigned grayscale/depth pixel.
+/// </summary>
+[StructLayout(LayoutKind.Sequential, Size = 2)]
+public readonly record struct Gray16(ushort Value)
+{
+    public static readonly Gray16 Zero = new(0);
+    public static readonly Gray16 Max = new(ushort.MaxValue);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static implicit operator ushort(Gray16 pixel) => pixel.Value;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static implicit operator Gray16(ushort value) => new(value);
+}
+
+/// <summary>
 /// 24-bit RGB pixel (3 bytes: Red, Green, Blue).
 /// </summary>
 [StructLayout(LayoutKind.Sequential, Pack = 1, Size = 3)]
@@ -42,6 +64,28 @@ public readonly record struct Rgb24(byte R, byte G, byte B)
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Rgba32 ToRgba32(byte alpha = 255) => new(R, G, B, alpha);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Bgr24 ToBgr24() => new(B, G, R);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Gray8 ToGray8() => new((byte)((77 * R + 150 * G + 29 * B + 128) >> 8));
+}
+
+/// <summary>
+/// 24-bit BGR pixel (3 bytes: Blue, Green, Red — native OpenCV/FFmpeg/DirectShow layout).
+/// </summary>
+[StructLayout(LayoutKind.Sequential, Pack = 1, Size = 3)]
+public readonly record struct Bgr24(byte B, byte G, byte R)
+{
+    public static readonly Bgr24 Black = new(0, 0, 0);
+    public static readonly Bgr24 White = new(255, 255, 255);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Rgb24 ToRgb24() => new(R, G, B);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Bgra32 ToBgra32(byte alpha = 255) => new(B, G, R, alpha);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Gray8 ToGray8() => new((byte)((77 * R + 150 * G + 29 * B + 128) >> 8));
@@ -61,6 +105,29 @@ public readonly record struct Rgba32(byte R, byte G, byte B, byte A = 255)
     public Rgb24 ToRgb24() => new(R, G, B);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Bgra32 ToBgra32() => new(B, G, R, A);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Gray8 ToGray8() => new((byte)((77 * R + 150 * G + 29 * B + 128) >> 8));
+}
+
+/// <summary>
+/// 32-bit BGRA pixel (4 bytes: Blue, Green, Red, Alpha — native DXGI/D3D12/Windows imaging layout).
+/// </summary>
+[StructLayout(LayoutKind.Sequential, Size = 4)]
+public readonly record struct Bgra32(byte B, byte G, byte R, byte A = 255)
+{
+    public static readonly Bgra32 Transparent = new(0, 0, 0, 0);
+    public static readonly Bgra32 Black = new(0, 0, 0, 255);
+    public static readonly Bgra32 White = new(255, 255, 255, 255);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Rgba32 ToRgba32() => new(R, G, B, A);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Rgb24 ToRgb24() => new(R, G, B);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Gray8 ToGray8() => new((byte)((77 * R + 150 * G + 29 * B + 128) >> 8));
 }
 
@@ -75,6 +142,19 @@ public readonly record struct Float32(float Value)
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static implicit operator Float32(float value) => new(value);
+}
+
+/// <summary>
+/// 16-bit IEEE 754 half-precision floating-point pixel.
+/// </summary>
+[StructLayout(LayoutKind.Sequential, Size = 2)]
+public readonly record struct Float16(Half Value)
+{
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static implicit operator Half(Float16 pixel) => pixel.Value;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static implicit operator Float16(Half value) => new(value);
 }
 
 /// <summary>
@@ -100,6 +180,12 @@ public readonly record struct PointI(int X, int Y);
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public readonly record struct Point2f(float X, float Y);
+
+/// <summary>
+/// 3D single-precision floating-point coordinate.
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+public readonly record struct Point3f(float X, float Y, float Z);
 
 /// <summary>
 /// Axis-aligned integer bounding rectangle.
@@ -287,7 +373,7 @@ public readonly ref struct ImageView<T> where T : unmanaged
 }
 
 /// <summary>
-/// <see cref="ArrayPool{T}"/>-backed 2D image buffer with cache-line stride alignment and zero-copy views.
+/// <see cref="ArrayPool{T}"/>-backed 2D image buffer with 64-byte cache-line stride alignment and zero-copy views.
 /// </summary>
 public sealed class ImageBuffer<T> : IDisposable where T : unmanaged
 {
@@ -310,10 +396,8 @@ public sealed class ImageBuffer<T> : IDisposable where T : unmanaged
         Height = height;
 
         int elemSize = Unsafe.SizeOf<T>();
-        int alignElems = Math.Max(1, strideAlignmentBytes / Math.Max(1, elemSize));
-        // Only align nicely when alignment is divisible cleanly; fallback to 1-element alignment for 3-byte structs
-        if (strideAlignmentBytes % elemSize != 0)
-            alignElems = 16;
+        int gcd = ComputeGcd(strideAlignmentBytes, elemSize);
+        int alignElems = Math.Max(1, strideAlignmentBytes / Math.Max(1, gcd));
 
         Stride = ((width + alignElems - 1) / alignElems) * alignElems;
         int totalElements = checked(Stride * height);
@@ -329,6 +413,17 @@ public sealed class ImageBuffer<T> : IDisposable where T : unmanaged
         var dstView = AsView();
         for (int y = 0; y < height; y++)
             srcView.GetRow(y).CopyTo(dstView.GetRow(y));
+    }
+
+    private static int ComputeGcd(int a, int b)
+    {
+        while (b != 0)
+        {
+            int t = a % b;
+            a = b;
+            b = t;
+        }
+        return a;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -351,6 +446,12 @@ public sealed class ImageBuffer<T> : IDisposable where T : unmanaged
         T[] buf = GetAliveBuffer();
         return new ReadOnlyImageView<T>(buf.AsSpan(0, ElementCount), Width, Height, Stride);
     }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Memory<T> AsMemory() => GetAliveBuffer().AsMemory(0, ElementCount);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ReadOnlyMemory<T> AsReadOnlyMemory() => GetAliveBuffer().AsMemory(0, ElementCount);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Span<T> GetRowSpan(int y) => AsView().GetRow(y);
@@ -383,12 +484,105 @@ public sealed class ImageBuffer<T> : IDisposable where T : unmanaged
 }
 
 /// <summary>
+/// 64-byte aligned unmanaged native image buffer for zero-copy GPU DMA uploads,
+/// FFmpeg/MediaFoundation interop, and deterministic <see cref="MemoryManager{T}"/> pinning.
+/// </summary>
+public sealed unsafe class PinnedImageBuffer<T> : MemoryManager<T> where T : unmanaged
+{
+    private T* _ptr;
+    private int _disposed;
+
+    public int Width { get; }
+    public int Height { get; }
+    public int Stride { get; }
+    public int ElementCount => Stride * Height;
+    public nuint ByteLength => (nuint)ElementCount * (nuint)Unsafe.SizeOf<T>();
+    public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+
+    public IntPtr Pointer
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get
+        {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+            return (IntPtr)_ptr;
+        }
+    }
+
+    public PinnedImageBuffer(int width, int height, int strideAlignmentBytes = 64)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(strideAlignmentBytes);
+
+        Width = width;
+        Height = height;
+
+        int elemSize = Unsafe.SizeOf<T>();
+        int a = strideAlignmentBytes;
+        int b = elemSize;
+        while (b != 0) { int t = a % b; a = b; b = t; }
+        int alignElems = Math.Max(1, strideAlignmentBytes / Math.Max(1, a));
+
+        Stride = ((width + alignElems - 1) / alignElems) * alignElems;
+        nuint totalBytes = checked((nuint)Stride * (nuint)height * (nuint)elemSize);
+        nuint allocBytes = Math.Max((nuint)64, totalBytes);
+        _ptr = (T*)NativeMemory.AlignedAlloc(allocBytes, 64);
+        NativeMemory.Clear(_ptr, totalBytes);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public override Span<T> GetSpan()
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        return new Span<T>(_ptr, ElementCount);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ImageView<T> AsView() => new(GetSpan(), Width, Height, Stride);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ReadOnlyImageView<T> AsReadOnlyView() => new(GetSpan(), Width, Height, Stride);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Span<byte> AsByteSpan() => MemoryMarshal.AsBytes(GetSpan());
+
+    public override MemoryHandle Pin(int elementIndex = 0)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        if ((uint)elementIndex > (uint)ElementCount)
+            throw new ArgumentOutOfRangeException(nameof(elementIndex));
+        return new MemoryHandle(_ptr + elementIndex);
+    }
+
+    public override void Unpin()
+    {
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 0)
+        {
+            T* ptr = _ptr;
+            _ptr = null;
+            if (ptr != null)
+                NativeMemory.AlignedFree(ptr);
+        }
+    }
+}
+
+/// <summary>
 /// Convenience factory methods for creating pooled <see cref="ImageBuffer{T}"/> instances.
 /// </summary>
 public static class ImageBuffer
 {
     public static ImageBuffer<Gray8> CreateGray8(int width, int height) => new(width, height);
+    public static ImageBuffer<Gray16> CreateGray16(int width, int height) => new(width, height);
     public static ImageBuffer<Rgb24> CreateRgb24(int width, int height) => new(width, height);
+    public static ImageBuffer<Bgr24> CreateBgr24(int width, int height) => new(width, height);
     public static ImageBuffer<Rgba32> CreateRgba32(int width, int height) => new(width, height);
+    public static ImageBuffer<Bgra32> CreateBgra32(int width, int height) => new(width, height);
     public static ImageBuffer<Float32> CreateFloat32(int width, int height) => new(width, height);
+    public static ImageBuffer<Float16> CreateFloat16(int width, int height) => new(width, height);
+    public static ImageBuffer<int> CreateInt32(int width, int height) => new(width, height);
 }

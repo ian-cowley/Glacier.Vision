@@ -190,8 +190,8 @@ public static class Thresholding
             throw new ArgumentOutOfRangeException(nameof(blockSize), "Block size must be an odd integer >= 3.");
         if (src.IsEmpty) return;
 
-        using var meanPool = new PooledScratch<byte>(src.Width * src.Height);
-        var meanView = new ImageView<Gray8>(System.Runtime.InteropServices.MemoryMarshal.Cast<byte, Gray8>(meanPool.Span), src.Width, src.Height, src.Width);
+        using var scope = VisionArena.ThreadShared.EnterScope();
+        var meanView = VisionArena.ThreadShared.AllocateView<Gray8>(src.Width, src.Height);
         ImageFilters.BoxBlur(src, meanView, blockSize / 2);
         ApplyAdaptiveCompare(src, meanView.AsReadOnly(), dst, c, maxValue, invert);
     }
@@ -214,8 +214,8 @@ public static class Thresholding
 
         int radius = blockSize / 2;
         float sigma = MathF.Max(0.8f, 0.3f * ((blockSize - 1) * 0.5f - 1f) + 0.8f);
-        using var gaussPool = new PooledScratch<byte>(src.Width * src.Height);
-        var gaussView = new ImageView<Gray8>(System.Runtime.InteropServices.MemoryMarshal.Cast<byte, Gray8>(gaussPool.Span), src.Width, src.Height, src.Width);
+        using var scope = VisionArena.ThreadShared.EnterScope();
+        var gaussView = VisionArena.ThreadShared.AllocateView<Gray8>(src.Width, src.Height);
         ImageFilters.GaussianBlur(src, gaussView, sigma, radius);
         ApplyAdaptiveCompare(src, gaussView.AsReadOnly(), dst, c, maxValue, invert);
     }

@@ -1,0 +1,57 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer SrcBuf { uint srcData[]; };
+layout(set = 0, binding = 1) writeonly buffer DstBuf { uint dstData[]; };
+
+layout(push_constant) uniform Params {
+    int srcW;
+    int srcH;
+    int srcStrideBytes;
+    int dstW;
+    int dstH;
+    int dstStrideBytes;
+} p;
+
+uint readByte(uint byteIdx) {
+    uint w = srcData[byteIdx >> 2u];
+    return (w >> ((byteIdx & 3u) * 8u)) & 0xFFu;
+}
+
+int clampEdge(int idx, int maxExcl) {
+    return idx < 0 ? 0 : (idx >= maxExcl ? maxExcl - 1 : idx);
+}
+
+void main() {
+    int x0Base = int(gl_GlobalInvocationID.x * 4u);
+    int y = int(gl_GlobalInvocationID.y);
+    if (x0Base >= p.dstW || y >= p.dstH) return;
+
+    float fy = (float(y) + 0.5) * (float(p.srcH) / float(p.dstH)) - 0.5;
+    int y0 = clampEdge(int(floor(fy)), p.srcH);
+    int y1 = y0 + 1 < p.srcH ? y0 + 1 : y0;
+    float wy = clamp(fy - float(y0), 0.0, 1.0);
+
+    uint packed = 0u;
+    for (int k = 0; k < 4; k++) {
+        int x = x0Base + k;
+        if (x < p.dstW) {
+            float fx = (float(x) + 0.5) * (float(p.srcW) / float(p.dstW)) - 0.5;
+            int x0 = clampEdge(int(floor(fx)), p.srcW);
+            int x1 = x0 + 1 < p.srcW ? x0 + 1 : x0;
+            float wx = clamp(fx - float(x0), 0.0, 1.0);
+
+            float p00 = float(readByte(uint(y0) * uint(p.srcStrideBytes) + uint(x0)));
+            float p10 = float(readByte(uint(y0) * uint(p.srcStrideBytes) + uint(x1)));
+            float p01 = float(readByte(uint(y1) * uint(p.srcStrideBytes) + uint(x0)));
+            float p11 = float(readByte(uint(y1) * uint(p.srcStrideBytes) + uint(x1)));
+            float top = p00 + (p10 - p00) * wx;
+            float bot = p01 + (p11 - p01) * wx;
+            uint val = uint(clamp(int(floor(top + (bot - top) * wy + 0.5)), 0, 255));
+            packed |= (val << (uint(k) * 8u));
+        }
+    }
+
+    uint dstWordIdx = (uint(y) * uint(p.dstStrideBytes) + uint(x0Base)) >> 2u;
+    dstData[dstWordIdx] = packed;
+}

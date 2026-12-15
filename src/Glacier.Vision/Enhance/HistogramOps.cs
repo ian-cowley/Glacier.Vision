@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Glacier.Vision.Core;
 
 namespace Glacier.Vision.Enhance;
@@ -9,25 +10,48 @@ public readonly record struct ImageStats(byte Min, byte Max, double Mean, double
 
 /// <summary>
 /// Contrast enhancement and intensity distribution operators: 256-bin Histogram, Equalization, and CLAHE.
+/// Steady-state calls execute with zero managed heap allocations via <see cref="VisionArena"/>.
 /// </summary>
 public static class HistogramOps
 {
     /// <summary>
-    /// Computes a 256-bin intensity histogram for a <see cref="Gray8"/> image.
+    /// Computes a 256-bin intensity histogram for a <see cref="Gray8"/> image using 4-way unrolled accumulation.
     /// </summary>
-    public static void ComputeHistogram(ReadOnlyImageView<Gray8> src, Span<int> bins256)
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public static unsafe void ComputeHistogram(ReadOnlyImageView<Gray8> src, Span<int> bins256)
     {
         if (bins256.Length < 256)
             throw new ArgumentException("Histogram span must have at least 256 elements.", nameof(bins256));
         bins256.Slice(0, 256).Clear();
         if (src.IsEmpty) return;
 
+        Span<int> h0 = stackalloc int[256];
+        Span<int> h1 = stackalloc int[256];
+        Span<int> h2 = stackalloc int[256];
+        Span<int> h3 = stackalloc int[256];
+        h0.Clear(); h1.Clear(); h2.Clear(); h3.Clear();
+
+        int w = src.Width;
         for (int y = 0; y < src.Height; y++)
         {
             ReadOnlySpan<byte> row = src.GetRowBytes(y);
-            for (int x = 0; x < row.Length; x++)
-                bins256[row[x]]++;
+            fixed (byte* pRow = row)
+            {
+                int x = 0;
+                for (; x + 4 <= w; x += 4)
+                {
+                    h0[pRow[x]]++;
+                    h1[pRow[x + 1]]++;
+                    h2[pRow[x + 2]]++;
+                    h3[pRow[x + 3]]++;
+                }
+                for (; x < w; x++)
+                    h0[pRow[x]]++;
+            }
         }
+
+        for (int i = 0; i < 256; i++)
+            bins256[i] = h0[i] + h1[i] + h2[i] + h3[i];
     }
 
     /// <summary>
@@ -91,6 +115,7 @@ public static class HistogramOps
     /// <summary>
     /// Equalizes global contrast of a <see cref="Gray8"/> image via CDF remapping.
     /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static void EqualizeHistogram(ReadOnlyImageView<Gray8> src, ImageView<Gray8> dst)
     {
         VisionValidation.EnsureSameSize(src, dst);
@@ -123,18 +148,28 @@ public static class HistogramOps
             }
         }
 
+        int w = src.Width;
         for (int y = 0; y < src.Height; y++)
         {
             ReadOnlySpan<byte> sRow = src.GetRowBytes(y);
             Span<byte> dRow = dst.GetRowBytes(y);
-            for (int x = 0; x < sRow.Length; x++)
+            int x = 0;
+            for (; x + 4 <= w; x += 4)
+            {
+                dRow[x] = lut[sRow[x]];
+                dRow[x + 1] = lut[sRow[x + 1]];
+                dRow[x + 2] = lut[sRow[x + 2]];
+                dRow[x + 3] = lut[sRow[x + 3]];
+            }
+            for (; x < w; x++)
                 dRow[x] = lut[sRow[x]];
         }
     }
 
     /// <summary>
-    /// Applies Contrast Limited Adaptive Histogram Equalization (CLAHE) with bilinear tile blending.
+    /// Applies Contrast Limited Adaptive Histogram Equalization (CLAHE) with bilinear tile blending and zero steady-state allocation.
     /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static void Clahe(
         ReadOnlyImageView<Gray8> src,
         ImageView<Gray8> dst,
@@ -152,8 +187,8 @@ public static class HistogramOps
         int gx = Math.Min(tilesX, w);
         int gy = Math.Min(tilesY, h);
 
-        using var lutsPool = new PooledScratch<byte>(gx * gy * 256);
-        Span<byte> luts = lutsPool.Span;
+        using var scope = VisionArena.ThreadShared.EnterScope();
+        Span<byte> luts = VisionArena.ThreadShared.AllocateSpan<byte>(gx * gy * 256);
         Span<int> hist = stackalloc int[256];
 
         // 1. Compute clipped and normalized CDF LUT for each tile
@@ -175,7 +210,6 @@ public static class HistogramOps
                         hist[sRow[x]]++;
                 }
 
-                // Clip & redistribute excess counts uniformly
                 if (clipLimit > 0f)
                 {
                     int limit = Math.Max(1, (int)MathF.Round(clipLimit * tilePixels / 256f));
@@ -206,9 +240,21 @@ public static class HistogramOps
             }
         }
 
-        // 2. Bilinear interpolation across neighboring tile centers
+        // 2. Precompute x tile coordinates & weights once instead of per pixel
         float tileW = (float)w / gx;
         float tileH = (float)h / gy;
+        Span<int> x0Arr = VisionArena.ThreadShared.AllocateSpan<int>(w);
+        Span<int> x1Arr = VisionArena.ThreadShared.AllocateSpan<int>(w);
+        Span<float> wxArr = VisionArena.ThreadShared.AllocateSpan<float>(w);
+
+        for (int x = 0; x < w; x++)
+        {
+            float txPos = (x + 0.5f) / tileW - 0.5f;
+            int tx0 = Math.Clamp((int)MathF.Floor(txPos), 0, gx - 1);
+            x0Arr[x] = tx0;
+            x1Arr[x] = Math.Min(tx0 + 1, gx - 1);
+            wxArr[x] = Math.Clamp(txPos - tx0, 0f, 1f);
+        }
 
         for (int y = 0; y < h; y++)
         {
@@ -219,19 +265,20 @@ public static class HistogramOps
             int ty0 = Math.Clamp((int)MathF.Floor(tyPos), 0, gy - 1);
             int ty1 = Math.Min(ty0 + 1, gy - 1);
             float wy = Math.Clamp(tyPos - ty0, 0f, 1f);
+            int row0Base = ty0 * gx;
+            int row1Base = ty1 * gx;
 
             for (int x = 0; x < w; x++)
             {
-                float txPos = (x + 0.5f) / tileW - 0.5f;
-                int tx0 = Math.Clamp((int)MathF.Floor(txPos), 0, gx - 1);
-                int tx1 = Math.Min(tx0 + 1, gx - 1);
-                float wx = Math.Clamp(txPos - tx0, 0f, 1f);
+                int tx0 = x0Arr[x];
+                int tx1 = x1Arr[x];
+                float wx = wxArr[x];
 
                 byte val = sRow[x];
-                byte c00 = luts[(ty0 * gx + tx0) * 256 + val];
-                byte c10 = luts[(ty0 * gx + tx1) * 256 + val];
-                byte c01 = luts[(ty1 * gx + tx0) * 256 + val];
-                byte c11 = luts[(ty1 * gx + tx1) * 256 + val];
+                byte c00 = luts[(row0Base + tx0) * 256 + val];
+                byte c10 = luts[(row0Base + tx1) * 256 + val];
+                byte c01 = luts[(row1Base + tx0) * 256 + val];
+                byte c11 = luts[(row1Base + tx1) * 256 + val];
 
                 float top = c00 + (c10 - c00) * wx;
                 float bot = c01 + (c11 - c01) * wx;
@@ -241,7 +288,7 @@ public static class HistogramOps
     }
 
     /// <summary>
-    /// Applies luminance-preserving CLAHE to an <see cref="Rgb24"/> image by scaling RGB channels proportionally.
+    /// Applies luminance-preserving CLAHE to an <see cref="Rgb24"/> image with zero steady-state allocation.
     /// </summary>
     public static void Clahe(
         ReadOnlyImageView<Rgb24> src,
@@ -255,13 +302,14 @@ public static class HistogramOps
 
         int w = src.Width;
         int h = src.Height;
-        using var graySrc = new ImageBuffer<Gray8>(w, h);
-        using var grayDst = new ImageBuffer<Gray8>(w, h);
-        Color.ColorConverter.Rgb24ToGray8(src, graySrc.AsView());
-        Clahe(graySrc.AsReadOnlyView(), grayDst.AsView(), clipLimit, tilesX, tilesY);
+        using var scope = VisionArena.ThreadShared.EnterScope();
+        ImageView<Gray8> graySrc = VisionArena.ThreadShared.AllocateView<Gray8>(w, h);
+        ImageView<Gray8> grayDst = VisionArena.ThreadShared.AllocateView<Gray8>(w, h);
+        Color.ColorConverter.Rgb24ToGray8(src, graySrc);
+        Clahe(graySrc.AsReadOnly(), grayDst, clipLimit, tilesX, tilesY);
 
-        ReadOnlyImageView<Gray8> gs = graySrc.AsReadOnlyView();
-        ReadOnlyImageView<Gray8> gd = grayDst.AsReadOnlyView();
+        ReadOnlyImageView<Gray8> gs = graySrc.AsReadOnly();
+        ReadOnlyImageView<Gray8> gd = grayDst.AsReadOnly();
 
         for (int y = 0; y < h; y++)
         {

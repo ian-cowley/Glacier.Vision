@@ -14,10 +14,11 @@
                 <GlacierBrandMark SizePx="18" Decorative="true" />
             </div>
             <span class="gv-brand-title">Glacier Vision Studio</span>
-            <span class="gv-brand-sub">.NET 10 SIMD</span>
+            <span class="gv-brand-sub">v2.0 · GPU+SIMD</span>
         </div>
 
         <div class="gv-telemetry-bar" data-testid="hud-telemetry">
+            <span class="gv-telemetry-pill" data-testid="hud-backend" title="Active Compute Engine">@Result.ActiveBackendLabel</span>
             <span class="gv-telemetry-pill" data-testid="hud-total-ms">
                 Total <strong>@Result.TotalMs.ToString("F2", CultureInfo.InvariantCulture) ms</strong>
             </span>
@@ -94,10 +95,36 @@
                             @onclick="() => SelectScene(ProceduralSceneKind.NoisyGradient)">Noisy Gradient</button>
                 </div>
 
-                <label class="gv-upload-label" title="Load BMP, PPM/PGM, PNG, or JPEG">
-                    <span>Upload BMP / PNG / JPEG / PPM</span>
-                    <InputFile OnChange="HandleUploadAsync" accept=".bmp,.png,.jpg,.jpeg,.ppm,.pgm" style="display: none;" />
+                <label class="gv-upload-label" title="Load BMP, PPM/PGM, PNG, JPEG, or WebP">
+                    <span>Upload BMP / PNG / JPEG / WebP</span>
+                    <InputFile OnChange="HandleUploadAsync" accept=".bmp,.png,.jpg,.jpeg,.webp,.ppm,.pgm" style="display: none;" />
                 </label>
+
+                <div class="gv-add-row" style="margin-top: 6px;">
+                    <select class="gv-select"
+                            value="@Workbench.SelectedBackend"
+                            @onchange="HandleBackendChanged"
+                            data-testid="backend-select"
+                            aria-label="Select GPU or CPU compute backend">
+                        <option value="@VisionExecutionBackend.CpuSimd">CPU (AVX-512 SIMD)</option>
+                        <option value="@VisionExecutionBackend.GpuAuto">GPU (Auto Detect)</option>
+                        <option value="@VisionExecutionBackend.Cuda">NVIDIA CUDA</option>
+                        <option value="@VisionExecutionBackend.Hip">AMD ROCm/HIP</option>
+                        <option value="@VisionExecutionBackend.Vulkan">Vulkan Compute</option>
+                        <option value="@VisionExecutionBackend.Direct3D12">Direct3D 12</option>
+                    </select>
+                </div>
+
+                <div class="gv-add-row" style="margin-top: 6px;">
+                    <button type="button"
+                            class="gv-btn @(Workbench.IsVideoMode ? "active" : "")"
+                            data-testid="video-stream-btn"
+                            @onclick="StartVideoStream">Start Video</button>
+                    <button type="button"
+                            class="gv-btn"
+                            data-testid="video-step-btn"
+                            @onclick="StepVideoFrame">Step Frame</button>
+                </div>
 
                 @if (!string.IsNullOrEmpty(Result.ErrorMessage))
                 {
@@ -213,11 +240,11 @@
                 @if (Workbench.ViewMode == CanvasViewMode.Split)
                 {
                     <div class="gv-split-wrap" data-testid="canvas-split">
-                        <img src="@Result.OriginalDataUrl" alt="Original input frame" class="gv-split-img" />
-                        <img src="@Result.ProcessedDataUrl"
-                             alt="Processed output frame"
-                             class="gv-split-img"
-                             style="clip-path: inset(0 0 0 @($"{Workbench.SplitPercent}%"));" />
+                        <canvas id="gv-canvas-split-orig" aria-label="Original input frame" class="gv-split-img"></canvas>
+                        <canvas id="gv-canvas-split-proc"
+                                aria-label="Processed output frame"
+                                class="gv-split-img"
+                                style="clip-path: inset(0 0 0 @($"{Workbench.SplitPercent}%"));"></canvas>
                         <div class="gv-split-divider" style="left: @($"{Workbench.SplitPercent}%");"></div>
                         <span class="gv-split-tag left">BEFORE</span>
                         <span class="gv-split-tag right">AFTER</span>
@@ -240,18 +267,18 @@
                     <div class="gv-side-grid" data-testid="canvas-side-by-side">
                         <div class="gv-frame-card">
                             <div class="gv-frame-label"><span>BEFORE (ORIGINAL)</span><span>@(Result.Width)x@(Result.Height)</span></div>
-                            <img src="@Result.OriginalDataUrl" alt="Original input frame" />
+                            <canvas id="gv-canvas-side-orig" aria-label="Original input frame"></canvas>
                         </div>
                         <div class="gv-frame-card">
                             <div class="gv-frame-label"><span>AFTER (PROCESSED)</span><span>@Result.TotalMs.ToString("F2", CultureInfo.InvariantCulture) ms</span></div>
-                            <img src="@Result.ProcessedDataUrl" alt="Processed output frame" />
+                            <canvas id="gv-canvas-side-proc" aria-label="Processed output frame"></canvas>
                         </div>
                     </div>
                 }
                 else
                 {
                     <div class="gv-overlay-wrap" data-testid="canvas-overlay">
-                        <img src="@Result.ProcessedDataUrl" alt="Processed output with vector overlays" />
+                        <canvas id="gv-canvas-overlay-proc" aria-label="Processed output with vector overlays"></canvas>
                         <svg class="gv-overlay-svg" viewBox="0 0 @Math.Max(1, Result.Width) @Math.Max(1, Result.Height)" preserveAspectRatio="xMidYMid meet">
                             @if (Workbench.ShowContoursOverlay)
                             {
@@ -369,6 +396,8 @@
 @code {
     private PipelineStageKind _selectedNewStage = PipelineStageKind.Canny;
     private DotNetObjectReference<VisionStudioMain>? _selfRef;
+    private long _lastRenderedFrameSeq = -1;
+    private CanvasViewMode _lastRenderedMode;
 
     private PipelineExecutionResult Result => Workbench.LatestResult;
 
@@ -379,6 +408,32 @@
             _selfRef = DotNetObjectReference.Create(this);
             await SafeJsInvokeAsync("glacierVision.setTheme", Workbench.ThemeMode);
             await SafeJsInvokeAsync("glacierVision.registerShortcuts", _selfRef);
+        }
+
+        if (Result.Width > 0 && Result.Height > 0 &&
+            (_lastRenderedFrameSeq != Result.FrameSequenceId || _lastRenderedMode != Workbench.ViewMode))
+        {
+            _lastRenderedFrameSeq = Result.FrameSequenceId;
+            _lastRenderedMode = Workbench.ViewMode;
+            await BlitCanvasesAsync();
+        }
+    }
+
+    private async Task BlitCanvasesAsync()
+    {
+        switch (Workbench.ViewMode)
+        {
+            case CanvasViewMode.Split:
+                await SafeJsInvokeAsync("glacierVision.renderRgbaFrame", "gv-canvas-split-orig", Result.Width, Result.Height, Result.OriginalRgbaBytes);
+                await SafeJsInvokeAsync("glacierVision.renderRgbaFrame", "gv-canvas-split-proc", Result.Width, Result.Height, Result.ProcessedRgbaBytes);
+                break;
+            case CanvasViewMode.SideBySide:
+                await SafeJsInvokeAsync("glacierVision.renderRgbaFrame", "gv-canvas-side-orig", Result.Width, Result.Height, Result.OriginalRgbaBytes);
+                await SafeJsInvokeAsync("glacierVision.renderRgbaFrame", "gv-canvas-side-proc", Result.Width, Result.Height, Result.ProcessedRgbaBytes);
+                break;
+            case CanvasViewMode.Overlay:
+                await SafeJsInvokeAsync("glacierVision.renderRgbaFrame", "gv-canvas-overlay-proc", Result.Width, Result.Height, Result.ProcessedRgbaBytes);
+                break;
         }
     }
 
@@ -399,10 +454,19 @@
 
     private void SelectScene(ProceduralSceneKind scene) => Workbench.LoadScene(scene);
 
+    private void HandleBackendChanged(ChangeEventArgs e)
+    {
+        if (Enum.TryParse<VisionExecutionBackend>(e.Value?.ToString(), out VisionExecutionBackend backend))
+            Workbench.SetBackend(backend);
+    }
+
+    private void StartVideoStream() => Workbench.StartProceduralVideoStream();
+    private void StepVideoFrame() => Workbench.StepVideoFrame();
+
     private async Task HandleUploadAsync(InputFileChangeEventArgs e)
     {
         IBrowserFile file = e.File;
-        await using Stream stream = file.OpenReadStream(maxAllowedSize: 16 * 1024 * 1024);
+        await using Stream stream = file.OpenReadStream(maxAllowedSize: 64 * 1024 * 1024);
         await Workbench.LoadUploadedImageAsync(stream, file.Name);
     }
 

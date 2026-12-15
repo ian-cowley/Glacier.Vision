@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+    <TieredPGO>true</TieredPGO>
+    <NoWarn>$(NoWarn);CS1591;CS8981</NoWarn>
+
+    <PackageId>Glacier.Vision.Gpu</PackageId>
+    <Version>2.0.0</Version>
+    <Authors>Ian Cowley</Authors>
+    <Company>Glacier Software</Company>
+    <Description>Bare-metal CUDA PTX, AMD ROCm/HIP COv5 HSACO, Vulkan SPIR-V, and Direct3D 12 compute vision kernels and device-resident Glacier.Tensor interop for Glacier.Vision.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Glacier.Vision.Tests" />
+    <InternalsVisibleTo Include="Glacier.Vision.Benchmarks" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Glacier.Vision\Glacier.Vision.csproj" />
+    <ProjectReference Include="..\..\..\Glacier.Gpu\src\Glacier.Gpu\Glacier.Gpu.csproj" Condition="Exists('..\..\..\Glacier.Gpu\src\Glacier.Gpu\Glacier.Gpu.csproj') and '$(UseLocalProjectReferences)' != 'false'" />
+    <PackageReference Include="Glacier.Gpu" Condition="!Exists('..\..\..\Glacier.Gpu\src\Glacier.Gpu\Glacier.Gpu.csproj') or '$(UseLocalProjectReferences)' == 'false'" />
+    <ProjectReference Include="..\..\..\Glacier.Tensor\src\Glacier.Tensor\Glacier.Tensor.csproj" Condition="Exists('..\..\..\Glacier.Tensor\src\Glacier.Tensor\Glacier.Tensor.csproj') and '$(UseLocalProjectReferences)' != 'false'" />
+    <PackageReference Include="Glacier.Tensor" Condition="!Exists('..\..\..\Glacier.Tensor\src\Glacier.Tensor\Glacier.Tensor.csproj') or '$(UseLocalProjectReferences)' == 'false'" />
+    <PackageReference Include="Vortice.D3DCompiler" />
+    <PackageReference Include="Vortice.Direct3D12" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Kernels\glacier_vision_kernels.ptx" Condition="Exists('Kernels\glacier_vision_kernels.ptx')" />
+    <EmbeddedResource Include="Kernels\glacier_vision_kernels.hsaco" Condition="Exists('Kernels\glacier_vision_kernels.hsaco')" />
+    <EmbeddedResource Include="Kernels\*.spv" />
+    <Content Include="Kernels\glacier_vision_kernels.ptx" Condition="Exists('Kernels\glacier_vision_kernels.ptx')" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Kernels\glacier_vision_kernels.hsaco" Condition="Exists('Kernels\glacier_vision_kernels.hsaco')" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

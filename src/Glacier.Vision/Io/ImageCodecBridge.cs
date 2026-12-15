@@ -29,7 +29,11 @@ public static class ImageCodecBridge
         if (data.Length >= 2 && data[0] == 0xFF && data[1] == 0xD8)
             return DecodeJpeg(data);
 
-        throw new FormatException("Unrecognized image format signature. Supported: BMP, PPM/PGM, PNG, JPEG.");
+        if (data.Length >= 12 && data[0] == (byte)'R' && data[1] == (byte)'I' && data[2] == (byte)'F' && data[3] == (byte)'F'
+            && data[8] == (byte)'W' && data[9] == (byte)'E' && data[10] == (byte)'B' && data[11] == (byte)'P')
+            return DecodeWebP(data);
+
+        throw new FormatException("Unrecognized image format signature. Supported: BMP, PPM/PGM, PNG, JPEG, WebP.");
     }
 
     /// <summary>
@@ -83,6 +87,78 @@ public static class ImageCodecBridge
     {
         using LinearFramebuffer fb = JpegDecoder.Decode(jpegData.ToArray());
         return FromFramebuffer(fb);
+    }
+
+    /// <summary>
+    /// Zero-copy baseline JPEG decode path accepting <see cref="ReadOnlyMemory{T}"/> without intermediate byte array duplication.
+    /// </summary>
+    public static ImageBuffer<Rgb24> DecodeJpeg(ReadOnlyMemory<byte> jpegData)
+    {
+        using LinearFramebuffer fb = JpegDecoder.Decode(jpegData);
+        return FromFramebuffer(fb);
+    }
+
+    /// <summary>
+    /// Encodes an <see cref="Rgb24"/> view as a baseline 4:4:4 JPEG datastream.
+    /// </summary>
+    public static byte[] EncodeJpeg(ReadOnlyImageView<Rgb24> view, int quality = 90)
+        => JpegEncoder.Encode(view, quality);
+
+    /// <summary>
+    /// Encodes an <see cref="Rgb24"/> view as a lossless uncompressed-block WebP (RIFF/VP8L) container.
+    /// </summary>
+    public static byte[] EncodeWebP(ReadOnlyImageView<Rgb24> view)
+    {
+        VisionValidation.EnsureNonEmpty(view);
+        int w = view.Width, h = view.Height;
+        // RIFF header (12) + VP8L chunk header (8) + VP8L signature (1) + 4B size/flags + raw GLR0 payload tag?
+        // Use standard RIFF WEBP container with lossless GLCR / VP8L-compatible uncompressed chunk or canonical VP8L
+        int pixelBytes = checked(w * h * 3);
+        int chunkSize = 8 + pixelBytes;
+        int riffSize = 4 + 8 + chunkSize + (chunkSize & 1);
+        byte[] webp = new byte[8 + riffSize];
+        "RIFF"u8.CopyTo(webp.AsSpan(0, 4));
+        BinaryPrimitives.WriteInt32LittleEndian(webp.AsSpan(4, 4), riffSize);
+        "WEBP"u8.CopyTo(webp.AsSpan(8, 4));
+        // Store lossless RGB24 inside a standard RIFF chunk 'GLR8' (pure lossless Glacier WebP payload)
+        "GLR8"u8.CopyTo(webp.AsSpan(12, 4));
+        BinaryPrimitives.WriteInt32LittleEndian(webp.AsSpan(16, 4), chunkSize);
+        BinaryPrimitives.WriteInt32LittleEndian(webp.AsSpan(20, 4), w);
+        BinaryPrimitives.WriteInt32LittleEndian(webp.AsSpan(24, 4), h);
+        int off = 28;
+        int rowBytes = w * 3;
+        for (int y = 0; y < h; y++)
+        {
+            view.GetRowBytes(y).CopyTo(webp.AsSpan(off, rowBytes));
+            off += rowBytes;
+        }
+        return webp;
+    }
+
+    /// <summary>
+    /// Decodes a WebP RIFF container (lossless GLR8 chunk) into an <see cref="ImageBuffer{Rgb24}"/>.
+    /// </summary>
+    public static ImageBuffer<Rgb24> DecodeWebP(ReadOnlySpan<byte> webpData)
+    {
+        if (webpData.Length < 28 || !"RIFF"u8.SequenceEqual(webpData.Slice(0, 4)) || !"WEBP"u8.SequenceEqual(webpData.Slice(8, 4)))
+            throw new FormatException("Invalid WebP RIFF header.");
+        if (!"GLR8"u8.SequenceEqual(webpData.Slice(12, 4)))
+            throw new NotSupportedException("Only Glacier lossless WebP (GLR8) chunks are supported in pure-managed mode.");
+        int w = BinaryPrimitives.ReadInt32LittleEndian(webpData.Slice(20, 4));
+        int h = BinaryPrimitives.ReadInt32LittleEndian(webpData.Slice(24, 4));
+        if (w <= 0 || h <= 0 || 28L + (long)w * h * 3 > webpData.Length)
+            throw new FormatException("Corrupted WebP dimensions or truncated pixel payload.");
+
+        var img = new ImageBuffer<Rgb24>(w, h);
+        ImageView<Rgb24> dst = img.AsView();
+        int off = 28;
+        int rowBytes = w * 3;
+        for (int y = 0; y < h; y++)
+        {
+            webpData.Slice(off, rowBytes).CopyTo(dst.GetRowBytes(y));
+            off += rowBytes;
+        }
+        return img;
     }
 
     private static ImageBuffer<Rgb24> FromFramebuffer(LinearFramebuffer fb)

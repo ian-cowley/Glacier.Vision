@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+    <TieredPGO>true</TieredPGO>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+
+    <PackageId>Glacier.Vision.Neural</PackageId>
+    <Version>2.0.0</Version>
+    <Authors>Ian Cowley</Authors>
+    <Company>Glacier Software</Company>
+    <Description>Zero-allocation Native AOT ONNX vision pipelines (YOLO11/RT-DETR, SAM2/YOLO-Seg, DINOv2/CLIP, Depth Anything V2, RAFT, PP-OCR) powered by Glacier.Onnx and Glacier.Vision.Gpu.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Glacier.Vision.Tests" />
+    <InternalsVisibleTo Include="Glacier.Vision.Benchmarks" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Glacier.Vision\Glacier.Vision.csproj" />
+    <ProjectReference Include="..\Glacier.Vision.Gpu\Glacier.Vision.Gpu.csproj" />
+    <ProjectReference Include="..\..\..\Glacier.Onnx\src\Glacier.Onnx\Glacier.Onnx.csproj" Condition="Exists('..\..\..\Glacier.Onnx\src\Glacier.Onnx\Glacier.Onnx.csproj') and '$(UseLocalProjectReferences)' != 'false'" />
+    <PackageReference Include="Glacier.Onnx" Condition="!Exists('..\..\..\Glacier.Onnx\src\Glacier.Onnx\Glacier.Onnx.csproj') or '$(UseLocalProjectReferences)' == 'false'" />
+    <ProjectReference Include="..\..\..\Glacier.Onnx\src\Glacier.Onnx.Gpu\Glacier.Onnx.Gpu.csproj" Condition="Exists('..\..\..\Glacier.Onnx\src\Glacier.Onnx.Gpu\Glacier.Onnx.Gpu.csproj') and '$(UseLocalProjectReferences)' != 'false'" />
+    <PackageReference Include="Glacier.Onnx.Gpu" Condition="!Exists('..\..\..\Glacier.Onnx\src\Glacier.Onnx.Gpu\Glacier.Onnx.Gpu.csproj') or '$(UseLocalProjectReferences)' == 'false'" />
+  </ItemGroup>
+
+</Project>

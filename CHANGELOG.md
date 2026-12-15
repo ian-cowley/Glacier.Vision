@@ -1,0 +1,31 @@
+# Changelog — Glacier.Vision
+
+All notable changes to `Glacier.Vision` are documented in this file.
+
+## [2.0.0] — 2026-12-15
+
+### Added
+- **`Glacier.Vision.Gpu` (`2.0.0`)**: Multi-vendor hardware compute vision context (`VisionGpuContext`: NVIDIA CUDA PTX, AMD ROCm/HIP COv5 HSACO, Vulkan SPIR-V 1.0, and Direct3D 12 HLSL), `GpuImageBuffer<T>` VRAM buffers with zero-copy `Glacier.Tensor.Core.DeviceResidentTensor<T>` interop (`AsDeviceTensor`), and device-resident kernels (`Rgb24ToGray8`, `FusedPreprocessToTensor`, `GaussianBlur`, `Sobel`, `ResizeBilinear`, `BoxMorphology`, `BinaryThreshold`). Strictly throws `PlatformNotSupportedException` when requested GPU hardware is absent (e.g., Apple Metal on Windows/Linux) without CPU spoofing.
+- **`Glacier.Vision.Neural` (`2.0.0`)**: Zero-allocation Native AOT ONNX vision pipelines built over `Glacier.Onnx` `v2.0.0` (`GraphSession` + `ExecutionWorkspace` + `RuntimeTensorView`) and `Glacier.Onnx.Gpu`:
+  - `ObjectDetector`: anchor-free YOLO (v8/11/12) & RT-DETR with aspect-preserving letterboxing and class-aware IoU NMS.
+  - `InstanceSegmenter`: YOLO-Seg / FastSAM prototype masks & SAM2 point-prompted mask decoder.
+  - `ImageEmbedder`: DINOv2 / CLIP normalization, L2 normalization, and SIMD cosine similarity.
+  - `MonocularDepthEstimator`: Depth Anything V2 / MiDaS depth inference and false-color visualization.
+  - `RaftFlowEstimator`: two-frame dense optical flow estimator.
+  - `PaddleOcrPipeline`: DBNet detection + CRNN/SVTR CTC greedy text recognition.
+- **`Glacier.Vision.Video` (`2.0.0`)**: Native AOT video frame ingestion & recording (`IVideoFrameSource`, `MediaFoundationVideoSource` via `[LibraryImport]` + manual COM vtable dispatch, `FFmpegVideoSource` via lazy `NativeLibrary.TryLoad` + HW accelerator probing, `ProceduralFrameSource`, and cross-platform `MjpegAviVideoRecorder`).
+- **3D Camera Calibration, PnP & Stereo Vision (`CameraCalibration3D.cs`)**: `CameraIntrinsics`, Brown-Conrady `DistortionCoefficients`, `CameraCalibration.InitUndistortRectifyMap`/`Undistort`/`CalibrateCamera`, `PerspectiveNPoint.SolvePnP`/`SolvePnPRansac`, and `StereoVision.StereoSGBM` (5x5 Census + 4-path DP) / `ReprojectDisparityToDepth`.
+- **Core SIMD & Arena Upgrades (`Glacier.Vision` `2.0.0`)**:
+  - `VisionArena`, `PinnedImageBuffer<T>` (`MemoryManager<T>`, 64B aligned native memory), `PixelFormat` additions (`Bgr24`, `Bgra32`, `Gray16`, `Float16`, `Int32`, `Nv12`).
+  - `ColorConverter`: `Bgr24`/`Bgra32`/`Nv12ToRgb24`, SIMD `ToPlanarTensor` (NCHW), LUT `Rgb24ToLab`, `ColorizeDepth` (Inferno/Viridis/Turbo/Grayscale).
+  - `ImageFilters`: `VisionArena`-backed L2-tiled `GaussianBlur`, SIMD Batcher 3x3 `MedianFilter`, SIMD `Convolve2D`.
+  - `EdgeDetectors`: `Vector512` `Sobel`/`Scharr`/`Laplacian`/`Canny` (sector quantization, zero `Atan2`).
+  - `FeatureDetectors`: zero-alloc `Span<T>` overloads (`ConnectedComponents`, `Fast9Corners`, `ShiTomasiCorners`, `CornerSubPix`, 4-octave `ExtractOrbFeatures`, `MatchDescriptorsHamming`, SIMD `MatchFloatDescriptorsL2`) and `FindContoursWithHierarchy`.
+  - `ImageGeometry`: `Bicubic`/`Area`/`Lanczos3` `InterpolationMode`, `Remap`, integral-image + SIMD `MatchTemplate`, Hartley-normalized `FindHomography`, deterministic `FindHomographyRansac`.
+  - `OpticalFlow`: `DisDense`, `FarnebackDense`, `FlowToColorWheel`.
+  - `Io`: pure C# baseline `JpegEncoder`, zero-copy `DecodeJpeg(ReadOnlyMemory<byte>)`, and lossless `EncodeWebP`/`DecodeWebP`.
+- **Samples**: Native AOT `samples/Glacier.Vision.Cli` smoke verification executable (`<EnableTrimAnalyzer>true</EnableTrimAnalyzer>`, `<EnableAotAnalyzer>true</EnableAotAnalyzer>`).
+
+### Changed
+- **Glacier Vision Studio (`Glacier.Vision.App` `2.0.0`)**: Removed `640x480` upload cap (now preserves up to 4K `3840`), replaced Base64 PNG encoding with binary `<canvas>` `ImageData` rendering (`renderRgbaFrame`), added async off-UI pipeline execution, removed synthetic `(3, -2)` optical flow shift in favor of real frame-to-frame motion + `DenseOpticalFlow`, `CameraUndistort`, `DepthColormap`, GPU backend selector, and live video stream stepping.
+- Enabled `<EnableTrimAnalyzer>true</EnableTrimAnalyzer>` and `<EnableAotAnalyzer>true</EnableAotAnalyzer>` across all library packages (`2.0.0`).

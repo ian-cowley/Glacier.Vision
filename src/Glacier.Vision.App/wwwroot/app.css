@@ -554,11 +554,13 @@ html, body {
     gap: 6px;
 }
 
-.gv-frame-card img {
+.gv-frame-card img,
+.gv-frame-card canvas {
     width: 100%;
     height: auto;
     border-radius: 4px;
     background: var(--bg-code);
+    object-fit: contain;
 }
 
 .gv-frame-label {
@@ -580,11 +582,13 @@ html, body {
 }
 
 .gv-overlay-wrap img,
+.gv-overlay-wrap canvas,
 .gv-overlay-svg {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
+    object-fit: contain;
 }
 
 .gv-overlay-toolbar {

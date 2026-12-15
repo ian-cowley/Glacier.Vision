@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);IL2104</WarningsNotAsErrors>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+    <OptimizationPreference>Speed</OptimizationPreference>
+    <Version>2.0.0</Version>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Glacier.Vision\Glacier.Vision.csproj" />
+    <ProjectReference Include="..\..\src\Glacier.Vision.Gpu\Glacier.Vision.Gpu.csproj" />
+    <ProjectReference Include="..\..\src\Glacier.Vision.Neural\Glacier.Vision.Neural.csproj" />
+    <ProjectReference Include="..\..\src\Glacier.Vision.Video\Glacier.Vision.Video.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -10,7 +10,7 @@
 [![Website](https://img.shields.io/badge/Website-glaciersoftware.dev-06b6d4.svg)](https://glaciersoftware.dev/)
 [![Glacier Ecosystem](https://img.shields.io/badge/Glacier-Ecosystem-0891b2.svg)](https://github.com/ian-cowley/Glacier.Ecosystem)
 
-`Glacier.Vision` is a pure C# classical Computer Vision library and Photino.Blazor desktop workbench (`Glacier Vision Studio`) for .NET 10+. It replaces native C++ OpenCV wrappers (`cv2` / `OpenCvSharp`) with managed SIMD image filters, edge detectors, morphology, feature matching, geometric warps, and optical flow.
+`Glacier.Vision` (`v2.0.0`) is a pure C# + multi-vendor GPU Computer Vision ecosystem and Photino.Blazor desktop workbench (`Glacier Vision Studio`) for .NET 10+. It replaces native C++ OpenCV wrappers (`cv2` / `OpenCvSharp`) and Python/ONNX glue with zero-allocation AVX-512 SIMD image filters, bare-metal CUDA/ROCm HIP/Vulkan/Direct3D 12 compute kernels (`Glacier.Vision.Gpu`), Native AOT ONNX vision models (`Glacier.Vision.Neural`), 3D camera calibration/PnP/SGBM stereo, dense optical flow, and hardware-capable video ingestion (`Glacier.Vision.Video`).
 
 Hot-path operators process contiguous `Span<T>` views (`ImageView<T>` / `ReadOnlyImageView<T>`) over 64-byte stride-aligned `ArrayPool<T>` buffers (`ImageBuffer<T>`), dispatching across `Vector512<T>`, `Vector256<T>`, and `Vector128<T>` with `0 B` steady-state heap allocations and Native AOT compatibility (`IsAotCompatible=true`).
 
@@ -53,27 +53,36 @@ dotnet run --project src/Glacier.Vision.App/Glacier.Vision.App.csproj -c Release
 
 ## Key Capabilities
 
-| Module | Operators | Memory Behavior |
+| Module | Operators | Memory & Hardware Behavior |
 | :--- | :--- | :--- |
-| **Core & I/O** | `ImageBuffer<T>`, `ImageView<T>`, ROI `Slice`, BMP/PPM/PGM, PNG/JPEG via `Glacier.Graphics` | `ArrayPool<T>` pooled, 64-byte stride aligned |
-| **Color & Enhance** | BT.601 `Rgb24`/`Rgba32` to `Gray8`, `HsvF`, CIE `LabF`, histogram equalization, `Clahe` | `0 B` steady-state heap allocation |
-| **Filters & Edges** | Separable `GaussianBlur`, `BoxBlur`, `MedianFilter`, `BilateralFilter`, `Sobel`, `Scharr`, 4-stage `Canny` | `0 B` steady-state (`GaussianBlur`, `BoxBlur`, `Sobel`) |
-| **Threshold & Morphology** | `Binary`, `Otsu`, `AdaptiveMean`, `Erode`, `Dilate`, `Open`, `Close`, `TopHat`, `BlackHat` | `0 B` steady-state (`Binary`, `Box` morphology) |
-| **Features, Geometry & Motion** | `ConnectedComponents`, `FindContours`, `Fast9Corners`, `ExtractOrbFeatures`, `FindHomography`, `LucasKanadeSparse` | Stack/pooled Union-Find & 256-bit `PopCount` |
+| **Core & Codecs (`Glacier.Vision`)** | `ImageBuffer<T>`, `PinnedImageBuffer<T>`, `VisionArena`, BMP/PPM/PNG/WebP/baseline `JpegEncoder`, zero-copy `DecodeJpeg` | `ArrayPool<T>` / 64B aligned, Native AOT clean |
+| **Color, Depth & Enhance** | `Vector512` BT.601 `Rgb24`/`Bgr24`/`Rgba32`/`Bgra32`/`Nv12`, `ToPlanarTensor` (NCHW), `ColorizeDepth` (Inferno/Viridis/Turbo), LUT `LabF`, `Clahe` | **`0 B`** steady-state heap allocation |
+| **Filters, Edges & Morphology** | L2-tiled `GaussianBlur`, SIMD Batcher 3x3 `MedianFilter`, `Convolve2D`, `Vector512` `Sobel`/`Scharr`/`Laplacian`/sector `Canny`, sliding-min/max Morphology | **`0 B`** steady-state heap allocation |
+| **Features, Flow & 3D Geometry** | Zero-alloc `Span<T>` `Fast9Corners`, `ShiTomasiCorners`, `CornerSubPix`, 4-octave `ORB`, `FindContoursWithHierarchy`, Hartley+RANSAC `FindHomography`, `CalibrateCamera`, `SolvePnPRansac`, `StereoSGBM`, `DisDense`, `FarnebackDense` | **`0 B`** steady-state (`VisionArena`) |
+| **Multi-Vendor GPU (`Glacier.Vision.Gpu`)** | `VisionGpuContext` (CUDA PTX, AMD ROCm/HIP COv5 HSACO, Vulkan SPIR-V, D3D12 HLSL), `GpuImageBuffer<T>`, `FusedPreprocessToTensor`, zero-copy `DeviceResidentTensor<T>` | Device-resident VRAM, honest hardware checks |
+| **Neural Vision (`Glacier.Vision.Neural`)** | `VisionOnnxSession` (`Glacier.Onnx` `v2.0.0`), `ObjectDetector` (YOLO/RT-DETR), `InstanceSegmenter` (YOLO-Seg/SAM2), `ImageEmbedder` (DINOv2/CLIP), `MonocularDepthEstimator` (Depth Anything V2), `RaftFlowEstimator`, `PaddleOcrPipeline` | Pooled `ExecutionWorkspace`, CPU + GPU subgraphs |
+| **Video I/O (`Glacier.Vision.Video`)** | `MediaFoundationVideoSource` (`[LibraryImport]` + COM vtables), lazy `FFmpegVideoSource`, `ProceduralFrameSource`, `MjpegAviVideoRecorder` | Zero-reflection Native AOT `[LibraryImport]` |
 
-## Benchmarks
+## Benchmarks (`v2.0.0`)
 
-Measured in `Release` on Windows 11 (`.NET 10.0.16`, `Vector512=True`, 24 logical processors):
+Measured in `Release` on Windows 11 (`.NET 10.0.16`, `Vector512=True`, 24 logical processors, RTX 4060 CUDA + Radeon 890M ROCm/HIP `gfx1150`):
 
 | Operator | VGA (`640x480`) | Full HD (`1920x1080`) | Steady-State Alloc |
 | :--- | ---: | ---: | ---: |
-| `Rgb24ToGray8` (SIMD) | `0.096 ms` (`10,410 FPS`) | `0.609 ms` (`1,642 FPS`) | **`0 B/op`** |
-| `GaussianBlur` ($\sigma=1.4$) | `0.606 ms` (`1,649 FPS`) | `3.742 ms` (`267 FPS`) | **`0 B/op`** |
-| `Sobel` (SIMD) | `0.191 ms` (`5,241 FPS`) | `1.258 ms` (`795 FPS`) | **`0 B/op`** |
-| `Canny` (4-stage) | `3.416 ms` (`293 FPS`) | `21.898 ms` (`46 FPS`) | **`0 B/op`** |
-| `BinaryThreshold` (SIMD) | `0.006 ms` (`178,221 FPS`) | `0.047 ms` (`21,435 FPS`) | **`0 B/op`** |
+| `Rgb24ToGray8` (CPU SIMD) | `0.106 ms` (`9,393 FPS`) | `0.678 ms` (`1,474 FPS`) | **`0 B/op`** |
+| `GaussianBlur` (L2-tiled $\sigma=1.4$) | `0.396 ms` (`2,528 FPS`) | `2.543 ms` (`393 FPS`) | **`0 B/op`** |
+| `MedianFilter` (`3x3` Batcher SIMD) | `0.125 ms` (`8,020 FPS`) | `0.333 ms` (`2,999 FPS`) | **`0 B/op`** |
+| `Canny` (4-stage SIMD) | `0.790 ms` (`1,265 FPS`) | `5.232 ms` (`191 FPS`) | **`0 B/op`** |
+| `BinaryThreshold` (SIMD) | `0.005 ms` (`187,208 FPS`) | `0.032 ms` (`30,773 FPS`) | **`0 B/op`** |
+| `CLAHE` (`8x8`) | `1.048 ms` (`954 FPS`) | `6.926 ms` (`144 FPS`) | **`0 B/op`** |
+| `CUDA Rgb24ToGray8` (RTX 4060) | — | **`0.044 ms` (`22,678 FPS`)** | device VRAM |
+| `CUDA FusedNchw 640` (RTX 4060) | — | **`0.032 ms` (`30,979 FPS`)** | device VRAM |
+| `HIP Rgb24ToGray8` (Radeon 890M) | — | **`0.167 ms` (`5,997 FPS`)** | **`0 B/op`** |
+| `Vulkan Rgb24ToGray8` (RTX 4060) | — | **`0.090 ms` (`11,152 FPS`)** | device VRAM |
+| `D3D12 Rgb24ToGray8` (Radeon 890M) | — | **`0.321 ms` (`3,115 FPS`)** | device VRAM |
+| `ONNX Embed` (`64x64`, `Glacier.Onnx`) | `0.253 ms` (`3,960 FPS`) | — | `392 B/op` |
 
-Reproduce with `dotnet run --project benchmarks/Glacier.Vision.Benchmarks/Glacier.Vision.Benchmarks.csproj -c Release`, and see [BENCHMARKS.md](BENCHMARKS.md) for all 12 operators.
+Reproduce with `dotnet run --project benchmarks/Glacier.Vision.Benchmarks/Glacier.Vision.Benchmarks.csproj -c Release`, and see [BENCHMARKS.md](BENCHMARKS.md) and [docs/benchmarks.md](docs/benchmarks.md) for full tables.
 
 ## Go Deeper
 

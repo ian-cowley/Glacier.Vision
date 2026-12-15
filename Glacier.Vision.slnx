@@ -1,6 +1,10 @@
 <Solution>
-  <Project Path="src/Glacier.Vision/Glacier.Vision.csproj" />
-  <Project Path="src/Glacier.Vision.App/Glacier.Vision.App.csproj" />
-  <Project Path="tests/Glacier.Vision.Tests/Glacier.Vision.Tests.csproj" />
   <Project Path="benchmarks/Glacier.Vision.Benchmarks/Glacier.Vision.Benchmarks.csproj" />
+  <Project Path="samples/Glacier.Vision.Cli/Glacier.Vision.Cli.csproj" />
+  <Project Path="src/Glacier.Vision.App/Glacier.Vision.App.csproj" />
+  <Project Path="src/Glacier.Vision.Gpu/Glacier.Vision.Gpu.csproj" />
+  <Project Path="src/Glacier.Vision.Neural/Glacier.Vision.Neural.csproj" />
+  <Project Path="src/Glacier.Vision.Video/Glacier.Vision.Video.csproj" />
+  <Project Path="src/Glacier.Vision/Glacier.Vision.csproj" />
+  <Project Path="tests/Glacier.Vision.Tests/Glacier.Vision.Tests.csproj" />
 </Solution>

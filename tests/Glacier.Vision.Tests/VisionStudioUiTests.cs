@@ -195,14 +195,14 @@ public class VisionStudioUiTests : TestContext
             Assert.Equal(48, svc.LatestResult.Width);
         }
 
-        // Oversized upload (> 640x480) triggers automatic preview resize
+        // Oversized upload (> 640x480) preserves full resolution up to 3840x3840 (no artificial 640x480 cap)
         using var largeImg = ProceduralPatterns.CreateCheckerboard(720, 540, 40);
         byte[] bmpBytes = ImageCodecBridge.EncodeBmp(largeImg.AsReadOnlyView());
         await using (var ms = new MemoryStream(bmpBytes))
         {
             Assert.True(await svc.LoadUploadedImageAsync(ms, "large.bmp"));
-            Assert.True(svc.LatestResult.Width <= 640);
-            Assert.True(svc.LatestResult.Height <= 480);
+            Assert.Equal(720, svc.LatestResult.Width);
+            Assert.Equal(540, svc.LatestResult.Height);
         }
 
         // Invalid corrupt upload sets ErrorMessage cleanly without throwing

@@ -1,0 +1,38 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer SrcBuf { uint srcData[]; };
+layout(set = 0, binding = 1) writeonly buffer DstBuf { uint dstData[]; };
+
+layout(push_constant) uniform Params {
+    int width;
+    int height;
+    int srcStrideBytes;
+    int dstStrideBytes;
+} p;
+
+uint readByte(uint byteIdx) {
+    uint w = srcData[byteIdx >> 2u];
+    return (w >> ((byteIdx & 3u) * 8u)) & 0xFFu;
+}
+
+void main() {
+    int x0 = int(gl_GlobalInvocationID.x * 4u);
+    int y = int(gl_GlobalInvocationID.y);
+    if (x0 >= p.width || y >= p.height) return;
+
+    uint packed = 0u;
+    for (int k = 0; k < 4; k++) {
+        int x = x0 + k;
+        if (x < p.width) {
+            uint off = uint(y) * uint(p.srcStrideBytes) + uint(x) * 3u;
+            uint r = readByte(off);
+            uint g = readByte(off + 1u);
+            uint b = readByte(off + 2u);
+            uint lum = (77u * r + 150u * g + 29u * b + 128u) >> 8u;
+            packed |= (lum << (uint(k) * 8u));
+        }
+    }
+    uint dstWordIdx = (uint(y) * uint(p.dstStrideBytes) + uint(x0)) >> 2u;
+    dstData[dstWordIdx] = packed;
+}
