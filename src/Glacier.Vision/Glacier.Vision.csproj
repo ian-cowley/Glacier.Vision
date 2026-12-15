@@ -14,7 +14,7 @@
     <NoWarn>$(NoWarn);CS1591;CS8981</NoWarn>
 
     <PackageId>Glacier.Vision</PackageId>
-    <Version>2.0.0</Version>
+    <Version>2.0.1</Version>
     <Authors>Ian Cowley</Authors>
     <Company>Glacier Software</Company>
     <Description>Pure C# .NET 10 SIMD-accelerated Computer Vision engine with zero-allocation Span/ArrayPool/pinned buffers, AVX-512 filtering, edge detection, morphology, 4-octave ORB, 3D camera calibration/PnP/SGBM stereo, dense optical flow, and codecs.</Description>

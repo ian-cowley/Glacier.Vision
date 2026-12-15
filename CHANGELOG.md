@@ -2,6 +2,12 @@
 
 All notable changes to `Glacier.Vision` are documented in this file.
 
+## [2.0.1] — 2026-12-15
+
+### Changed
+- Updated upstream `Glacier.Gpu`, `Glacier.Graphics`, and `Glacier.Tensor` NuGet dependencies to `2.0.0` across `Glacier.Vision`, `Glacier.Vision.Gpu`, `Glacier.Vision.Neural`, `Glacier.Vision.Video`, and `Glacier.Vision.App`.
+- Refreshed `docs/explanation/architecture_rationale.md`, `docs/how-to/custom_pipeline_zero_alloc.md`, `docs/reference/api_surface.md`, and `docs/tutorials/01_getting_started.md` for `v2.0` GPU compute, neural ONNX pipelines, video I/O, 3D calibration/stereo, and `2.0.0` dependencies.
+
 ## [2.0.0] — 2026-12-15
 
 ### Added

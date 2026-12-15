@@ -14,7 +14,7 @@
     <NoWarn>$(NoWarn);CS1591;CS8981</NoWarn>
 
     <PackageId>Glacier.Vision.Gpu</PackageId>
-    <Version>2.0.0</Version>
+    <Version>2.0.1</Version>
     <Authors>Ian Cowley</Authors>
     <Company>Glacier Software</Company>
     <Description>Bare-metal CUDA PTX, AMD ROCm/HIP COv5 HSACO, Vulkan SPIR-V, and Direct3D 12 compute vision kernels and device-resident Glacier.Tensor interop for Glacier.Vision.</Description>
