@@ -1,13 +1,13 @@
 # How-To: Build Zero-Allocation CV Pipelines
 
-This guide shows how to execute `Glacier.Vision` operators with `0 B` steady-state managed heap allocations.
+This guide shows how to execute `Glacier.Vision` (`v2.0.1`) operators—including `VisionArena` feature extraction and `Glacier.Vision.Gpu` (`Glacier.Gpu 2.0.0`) device buffers—with `0 B` steady-state managed heap allocations.
 
 ## Prerequisites
 
 - Use `.NET 10` Release builds (`-c Release`) so TieredPGO and SIMD intrinsics optimize hot loops.
-- Pre-allocate `ImageBuffer<T>` instances outside the frame processing loop.
+- Pre-allocate `ImageBuffer<T>` (or `PinnedImageBuffer<T>` / `VisionArena`) instances outside the frame processing loop.
 
-## Steps
+## Steps (CPU SIMD Pipeline)
 
 1. Allocate one set of input, scratch, and output `ImageBuffer<T>` objects during startup.
 2. Pass `AsReadOnlyView()` and `AsView()` structs to each operator inside your loop.
@@ -42,6 +42,11 @@ long allocated = GC.GetAllocatedBytesForCurrentThread() - startBytes;
 // allocated == 0
 ```
 
+## Zero-Alloc Feature & Neural Pipelines
+
+- **Span-Based Features (`VisionArena`):** Use the `Span<T>` overloads of `FeatureDetectors.ConnectedComponents`, `Fast9Corners`, `ShiTomasiCorners`, `CornerSubPix`, `ExtractOrbFeatures`, and `OpticalFlow.DisDense` with pre-allocated destination spans (`0 B/op` verified across VGA and 1080p in `docs/benchmarks.md`).
+- **Device-Resident GPU (`Glacier.Vision.Gpu`):** Reuse `VisionGpuContext` and `GpuImageBuffer<T>` across frames, calling `GpuVisionOps.FusedPreprocessToTensor` + `AsDeviceTensor()` (`Glacier.Tensor 2.0.0` `DeviceResidentTensor<T>`) to feed neural models in VRAM without host round-trips.
+- **Neural ONNX (`Glacier.Vision.Neural`):** `VisionOnnxSession` binds `ExecutionWorkspace` (`Glacier.Onnx 2.0.0`) so steady-state `GraphSession` execution avoids per-frame tensor array churn.
+
 > [!NOTE]
-> `FindContours`, `HarrisCorners`, `Fast9Corners`, and `ExtractOrbFeatures` return managed arrays for variable-length feature lists.
-> Pixel-to-pixel SIMD operators (`ColorConverter`, `GaussianBlur`, `BoxBlur`, `Sobel`, `Binary`, `MorphologyOps`, `FrameDifferenceMotionMask`) allocate `0 B`.
+> Array-returning convenience overloads (`FindContours`, `HarrisCorners`, `Fast9Corners`, `ExtractOrbFeatures`) allocate managed arrays for variable-length outputs; prefer `Span<T>` overloads inside tight frame loops.
