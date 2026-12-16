@@ -1,9 +1,13 @@
 using Bunit;
+using Glacier.Onnx.Ir;
 using Glacier.Vision.App.Components;
 using Glacier.Vision.App.Components.Shared;
 using Glacier.Vision.App.Services;
+using Glacier.Vision.Color;
 using Glacier.Vision.Core;
+using Glacier.Vision.Geometry;
 using Glacier.Vision.Io;
+using Glacier.Vision.Neural;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -211,5 +215,130 @@ public class VisionStudioUiTests : TestContext
             Assert.False(await svc.LoadUploadedImageAsync(badMs, "corrupt.bin"));
             Assert.Contains("Upload failed:", svc.LatestResult.ErrorMessage);
         }
+    }
+
+    [Fact]
+    public void MainStudio_V2Backends_HonestGpuReporting_And_ZeroMockOrBase64Regressions()
+    {
+        var cut = RenderComponent<VisionStudioMain>();
+        var workbench = Services.GetRequiredService<VisionWorkbenchService>();
+
+        // Verify raw RGBA buffer pipeline and zero Base64 image URLs in UI markup
+        Assert.DoesNotContain("data:image/", cut.Markup, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("base64,", cut.Markup, StringComparison.OrdinalIgnoreCase);
+        int expectedRgbaLen = workbench.LatestResult.Width * workbench.LatestResult.Height * 4;
+        Assert.Equal(expectedRgbaLen, workbench.LatestResult.OriginalRgbaBytes.Length);
+        Assert.Equal(expectedRgbaLen, workbench.LatestResult.ProcessedRgbaBytes.Length);
+
+        // Verify static initial frame emits zero synthetic optical-flow vectors (never fake (3, -2) vectors)
+        Assert.Empty(workbench.LatestResult.FlowVectors);
+
+        // Verify Corner & Keypoint preset overlays real FAST-9/Harris corners (no hardcoded (3, -2) mock flow)
+        cut.Find("[data-testid='preset-corner-keypoint']").Click();
+        Assert.NotEmpty(workbench.LatestResult.Corners);
+        Assert.DoesNotContain(workbench.LatestResult.FlowVectors, v => v.Dx == 3f && v.Dy == -2f);
+
+        // Verify backend selector exposes CPU + all GPU targets and reports unavailable hardware honestly
+        var backendSelect = cut.Find("[data-testid='backend-select']");
+        foreach (VisionExecutionBackend b in Enum.GetValues<VisionExecutionBackend>())
+        {
+            Assert.Contains(b.ToString(), backendSelect.InnerHtml);
+        }
+
+        backendSelect.Change(VisionExecutionBackend.Cuda.ToString());
+        if (Glacier.Vision.Gpu.VisionGpuContext.IsBackendAvailable(Glacier.Vision.Gpu.VisionGpuBackend.Cuda))
+        {
+            Assert.Contains("Cuda", cut.Find("[data-testid='hud-backend']").TextContent, StringComparison.OrdinalIgnoreCase);
+        }
+        else
+        {
+            Assert.Contains("unavailable:", workbench.LatestResult.ErrorMessage ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal("CPU (AVX-512 SIMD)", cut.Find("[data-testid='hud-backend']").TextContent.Trim());
+        }
+
+        backendSelect.Change(VisionExecutionBackend.CpuSimd.ToString());
+        Assert.Equal("CPU (AVX-512 SIMD)", cut.Find("[data-testid='hud-backend']").TextContent.Trim());
+        Assert.Null(workbench.LatestResult.ErrorMessage);
+    }
+
+    [Fact]
+    public void MainStudio_V2VideoStreaming_DenseFlow_Undistort_And_DepthColormap_Work()
+    {
+        var cut = RenderComponent<VisionStudioMain>();
+        var workbench = Services.GetRequiredService<VisionWorkbenchService>();
+
+        // Start video stream and step frames to verify real Lucas-Kanade optical flow
+        cut.Find("[data-testid='video-stream-btn']").Click();
+        Assert.True(workbench.IsVideoMode);
+        Assert.Contains("480x360", cut.Find("[data-testid='hud-dimensions']").TextContent);
+
+        cut.Find("[data-testid='video-step-btn']").Click();
+        Assert.True(workbench.VideoFrameNumber >= 2);
+        Assert.NotEmpty(workbench.LatestResult.FlowVectors);
+
+        // Add v2.0.0 stages: DenseOpticalFlow, CameraUndistort, DepthColormap
+        cut.Find("[data-testid='add-stage-select']").Change(PipelineStageKind.DenseOpticalFlow.ToString());
+        cut.Find("[data-testid='add-stage-btn']").Click();
+
+        cut.Find("[data-testid='add-stage-select']").Change(PipelineStageKind.CameraUndistort.ToString());
+        cut.Find("[data-testid='add-stage-btn']").Click();
+
+        cut.Find("[data-testid='add-stage-select']").Change(PipelineStageKind.DepthColormap.ToString());
+        cut.Find("[data-testid='add-stage-btn']").Click();
+
+        Assert.Equal(3, cut.FindAll(".gv-stage-card").Count);
+        cut.Find("[data-testid='video-step-btn']").Click();
+        Assert.Equal(3, workbench.LatestResult.StageTimings.Count);
+        Assert.Contains("0 B", cut.Find("[data-testid='hud-steady-bytes']").TextContent);
+        Assert.DoesNotContain("data:image/", cut.Markup, StringComparison.OrdinalIgnoreCase);
+
+        // Verify HelpDrawer lists v2.0.0 algorithms
+        cut.Find("[data-testid='help-toggle-btn']").Click();
+        cut.Find("[data-testid='help-search-input']").Input("Undistort");
+        Assert.NotNull(cut.Find("[data-testid='help-algo-undistort']"));
+        cut.Find("[data-testid='help-search-input']").Input("Dense");
+        Assert.NotNull(cut.Find("[data-testid='help-algo-denseflow']"));
+        cut.Find("[data-testid='help-search-input']").Input("Depth");
+        Assert.NotNull(cut.Find("[data-testid='help-algo-depthmap']"));
+    }
+
+    [Fact]
+    public async Task WorkbenchService_NeuralDepthAndStereo3D_IntegrateWithoutBase64Regressions()
+    {
+        using var svc = new VisionWorkbenchService();
+
+        // Build synthetic Depth Anything V2 graph -> MonocularDepthEstimator -> ColorizeDepth -> Upload to Workbench
+        var depthGraph = new GlacierGraph { Name = "UiDepthV2" };
+        depthGraph.Inputs.Add(new GlacierValueInfo { Name = "image", DataType = GlacierDataType.Float32, Shape = [1, 3, 16, 16] });
+        depthGraph.Outputs.Add(new GlacierValueInfo { Name = "depth", DataType = GlacierDataType.Float32, Shape = [1, 1, 16, 16] });
+        float[] dArr = new float[256];
+        for (int i = 0; i < 256; i++)
+            dArr[i] = (i % 16) / 15f;
+        depthGraph.Initializers["d_const"] = GlacierTensor.FromFloats("d_const", dArr, 1, 1, 16, 16);
+        depthGraph.Nodes.Add(new GlacierNode { OpType = GlacierOpType.Identity, Inputs = { "d_const" }, Outputs = { "depth" } });
+
+        using var scene = ProceduralPatterns.CreateSyntheticScene(64, 48);
+        using var session = VisionOnnxSession.Compile(depthGraph, VisionInferenceDevice.Cpu, enableConstantFolding: false);
+        using var depthEst = new MonocularDepthEstimator(session, 16, 16);
+        using var depth = depthEst.EstimateDepth(scene.AsReadOnlyView());
+        using var colorized = MonocularDepthEstimator.Colorize(depth.AsReadOnlyView(), DepthColormap.Turbo);
+
+        // Also exercise StereoSGBM disparity + depth reprojection on a shifted pair
+        using var grayL = new ImageBuffer<Gray8>(64, 48);
+        using var grayR = new ImageBuffer<Gray8>(64, 48);
+        ColorConverter.Rgb24ToGray8(scene.AsReadOnlyView(), grayL.AsView());
+        ImageGeometry.WarpAffine(grayL.AsReadOnlyView(), grayR.AsView(), new AffineMatrix(1f, 0f, -4f, 0f, 1f, 0f), InterpolationMode.Bilinear);
+        using var disp = new ImageBuffer<Float32>(64, 48);
+        StereoVision.StereoSGBM(grayL.AsReadOnlyView(), grayR.AsReadOnlyView(), disp.AsView(), minDisparity: 0, numDisparities: 16);
+        using var metricDepth = new ImageBuffer<Float32>(64, 48);
+        StereoVision.ReprojectDisparityToDepth(disp.AsReadOnlyView(), metricDepth.AsView(), focalLengthPx: 320f, baselineMeters: 0.1f);
+
+        byte[] png = ImageCodecBridge.EncodePng(colorized.AsReadOnlyView());
+        await using var ms = new MemoryStream(png);
+        Assert.True(await svc.LoadUploadedImageAsync(ms, "neural_depth.png"));
+        Assert.Equal(64, svc.LatestResult.Width);
+        Assert.Equal(48, svc.LatestResult.Height);
+        Assert.Equal(64 * 48 * 4, svc.LatestResult.ProcessedRgbaBytes.Length);
+        Assert.Equal(0L, svc.LatestResult.SteadyStateBytes);
     }
 }

@@ -37,6 +37,7 @@ public class VisionGpuTests
     }
 
     [Theory]
+    [Trait("Hardware", "Gpu")]
     [MemberData(nameof(AvailableBackends))]
     public void HardwareGpuBackend_MatchesCpuParity_AndExposesZeroCopyDeviceTensor(VisionGpuBackend backend)
     {
