@@ -31,14 +31,19 @@ Write-Host "Compiling Vision PTX via $nvcc..."
 & $nvcc @nvccArgs
 if ($LASTEXITCODE -ne 0) { throw "nvcc PTX compile failed with exit $LASTEXITCODE" }
 
-Write-Host "Compiling Vision COv5 HSACO via EVO-X1 hipcc..."
-$remoteDir = "/tmp/glacier_vision_kernels_build"
-ssh -o BatchMode=yes ian@192.168.1.200 "mkdir -p $remoteDir"
-scp -q "$scriptDir\hip_compat.cuh" "$cuSrc" "ian@192.168.1.200:$remoteDir/"
-ssh -o BatchMode=yes ian@192.168.1.200 "/usr/bin/hipcc --genco -O3 -mcode-object-version=5 -D__HIP_PLATFORM_AMD__ -x hip --offload-arch=gfx1100 --offload-arch=gfx1150 --offload-arch=gfx1200 --offload-arch=gfx1201 --offload-arch=gfx90a --offload-arch=gfx942 --offload-arch=gfx950 $remoteDir/glacier_vision_kernels.cu -o $remoteDir/glacier_vision_kernels.hsaco"
-if ($LASTEXITCODE -ne 0) { throw "hipcc HSACO compile failed with exit $LASTEXITCODE" }
+$rocmHost = $env:GLACIER_ROCM_HOST
+if ([string]::IsNullOrWhiteSpace($rocmHost)) {
+    Write-Warning "GLACIER_ROCM_HOST is not set; skipping remote HIP HSACO compilation."
+} else {
+    Write-Host "Compiling Vision COv5 HSACO via $rocmHost hipcc..."
+    $remoteDir = "/tmp/glacier_vision_kernels_build"
+    ssh -o BatchMode=yes $rocmHost "mkdir -p $remoteDir"
+    scp -q "$scriptDir\hip_compat.cuh" "$cuSrc" "${rocmHost}:$remoteDir/"
+    ssh -o BatchMode=yes $rocmHost "/usr/bin/hipcc --genco -O3 -mcode-object-version=5 -D__HIP_PLATFORM_AMD__ -x hip --offload-arch=gfx1100 --offload-arch=gfx1150 --offload-arch=gfx1200 --offload-arch=gfx1201 --offload-arch=gfx90a --offload-arch=gfx942 --offload-arch=gfx950 $remoteDir/glacier_vision_kernels.cu -o $remoteDir/glacier_vision_kernels.hsaco"
+    if ($LASTEXITCODE -ne 0) { throw "hipcc HSACO compile failed with exit $LASTEXITCODE" }
 
-scp -q "ian@192.168.1.200:$remoteDir/glacier_vision_kernels.hsaco" $hsacoOut
-ssh -o BatchMode=yes ian@192.168.1.200 "rm -rf $remoteDir"
+    scp -q "${rocmHost}:$remoteDir/glacier_vision_kernels.hsaco" $hsacoOut
+    ssh -o BatchMode=yes $rocmHost "rm -rf $remoteDir"
+}
 
-Get-Item $ptxOut, $hsacoOut | Select-Object Name, Length
+Get-Item $ptxOut, $hsacoOut -ErrorAction SilentlyContinue | Select-Object Name, Length

@@ -799,7 +799,7 @@ internal static class HlslVisionShaders
                 int x = x0 + k;
                 if (x < width) {
                     uint v = ReadByte(uint(y) * uint(srcStrideBytes) + uint(x));
-                    uint outV = v >= threshold ? hiVal : loVal;
+                    uint outV = v > threshold ? hiVal : loVal;
                     packed |= ((outV & 0xFFu) << (uint(k) * 8u));
                 }
             }

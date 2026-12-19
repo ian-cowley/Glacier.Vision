@@ -79,6 +79,12 @@ public class UiChromeAndA11yAuditTests : TestContext
 
             if (Regex.IsMatch(text, @"\beval\s*\("))
                 violations.Add($"{rel}: contains forbidden JS eval()");
+
+            if (text.Contains("MarkupString", StringComparison.Ordinal))
+                violations.Add($"{rel}: contains unreviewed MarkupString (Pillar 4 XSS check)");
+
+            if (Regex.IsMatch(text, @"\binnerHTML\s*="))
+                violations.Add($"{rel}: contains forbidden innerHTML assignment (Pillar 4 XSS check)");
         }
 
         Assert.True(violations.Count == 0, string.Join(Environment.NewLine, violations));

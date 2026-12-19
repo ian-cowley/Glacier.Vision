@@ -465,9 +465,16 @@
 
     private async Task HandleUploadAsync(InputFileChangeEventArgs e)
     {
-        IBrowserFile file = e.File;
-        await using Stream stream = file.OpenReadStream(maxAllowedSize: 64 * 1024 * 1024);
-        await Workbench.LoadUploadedImageAsync(stream, file.Name);
+        try
+        {
+            IBrowserFile file = e.File;
+            await using Stream stream = file.OpenReadStream(maxAllowedSize: 64 * 1024 * 1024);
+            await Workbench.LoadUploadedImageAsync(stream, file.Name);
+        }
+        catch (Exception ex)
+        {
+            Workbench.ReportError($"Upload failed: {ex.Message}");
+        }
     }
 
     private void ApplyPreset(string presetId) => Workbench.ApplyPreset(presetId);

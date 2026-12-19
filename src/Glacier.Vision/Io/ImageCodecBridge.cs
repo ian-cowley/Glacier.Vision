@@ -212,6 +212,8 @@ public static class ImageCodecBridge
         return bmp;
     }
 
+    private const long MaxImagePixels = 64_000_000L;
+
     /// <summary>
     /// Decodes an uncompressed 24-bit or 32-bit BMP into an <see cref="ImageBuffer{Rgb24}"/>.
     /// </summary>
@@ -226,18 +228,23 @@ public static class ImageCodecBridge
         short bpp = BinaryPrimitives.ReadInt16LittleEndian(bmpData.Slice(28, 2));
         int compression = BinaryPrimitives.ReadInt32LittleEndian(bmpData.Slice(30, 4));
 
-        if (width <= 0 || rawHeight == 0)
+        if (dataOffset < 54 || dataOffset > bmpData.Length)
+            throw new FormatException("Invalid BMP pixel data offset.");
+        if (width <= 0 || rawHeight == 0 || rawHeight == int.MinValue)
             throw new FormatException("Invalid BMP dimensions.");
         if (compression != 0 || (bpp != 24 && bpp != 32))
             throw new NotSupportedException($"Only uncompressed 24-bit and 32-bit BMPs are supported (got bpp={bpp}, compression={compression}).");
 
         bool topDown = rawHeight < 0;
         int height = Math.Abs(rawHeight);
-        int bytesPerPixel = bpp / 8;
-        int rowStride = ((width * bytesPerPixel + 3) / 4) * 4;
+        if ((long)width * height > MaxImagePixels)
+            throw new InvalidDataException($"BMP dimensions {width}x{height} exceed maximum supported pixel count ({MaxImagePixels}).");
 
-        if ((long)dataOffset + (long)rowStride * height > bmpData.Length)
+        int bytesPerPixel = bpp / 8;
+        long rowStrideLong = checked((((long)width * bytesPerPixel + 3L) / 4L) * 4L);
+        if (rowStrideLong > int.MaxValue || (long)dataOffset + rowStrideLong * height > bmpData.Length)
             throw new FormatException("BMP pixel payload is truncated.");
+        int rowStride = (int)rowStrideLong;
 
         var img = new ImageBuffer<Rgb24>(width, height);
         ImageView<Rgb24> dst = img.AsView();
@@ -245,11 +252,11 @@ public static class ImageCodecBridge
         for (int y = 0; y < height; y++)
         {
             int srcY = topDown ? y : (height - 1 - y);
-            int srcOff = dataOffset + srcY * rowStride;
+            long srcOff = (long)dataOffset + (long)srcY * rowStride;
             Span<Rgb24> dRow = dst.GetRow(y);
             for (int x = 0; x < width; x++)
             {
-                int p = srcOff + x * bytesPerPixel;
+                int p = (int)(srcOff + (long)x * bytesPerPixel);
                 dRow[x] = new Rgb24(bmpData[p + 2], bmpData[p + 1], bmpData[p]);
             }
         }
@@ -301,19 +308,22 @@ public static class ImageCodecBridge
         if (magic != "P5" && magic != "P6")
             throw new NotSupportedException($"Unsupported PNM magic '{magic}'. Expected P5 or P6.");
 
-        int width = int.Parse(ReadPnmToken(pnmData, ref pos));
-        int height = int.Parse(ReadPnmToken(pnmData, ref pos));
-        int maxVal = int.Parse(ReadPnmToken(pnmData, ref pos));
+        int width = int.Parse(ReadPnmToken(pnmData, ref pos), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture);
+        int height = int.Parse(ReadPnmToken(pnmData, ref pos), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture);
+        int maxVal = int.Parse(ReadPnmToken(pnmData, ref pos), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture);
         if (width <= 0 || height <= 0 || maxVal <= 0 || maxVal > 255)
             throw new FormatException("Invalid PNM header values.");
+        if ((long)width * height > MaxImagePixels)
+            throw new InvalidDataException($"PNM dimensions {width}x{height} exceed maximum supported pixel count ({MaxImagePixels}).");
 
         // Skip single whitespace delimiter after maxVal
         if (pos < pnmData.Length && IsAsciiWhitespace(pnmData[pos])) pos++;
 
         bool isColor = magic == "P6";
-        int expectedBytes = checked(width * height * (isColor ? 3 : 1));
-        if (pos + expectedBytes > pnmData.Length)
+        long expectedBytesLong = checked((long)width * height * (isColor ? 3L : 1L));
+        if (expectedBytesLong > int.MaxValue || (long)pos + expectedBytesLong > pnmData.Length)
             throw new FormatException("PNM pixel data is truncated.");
+        int expectedBytes = (int)expectedBytesLong;
 
         var img = new ImageBuffer<Rgb24>(width, height);
         ImageView<Rgb24> dst = img.AsView();

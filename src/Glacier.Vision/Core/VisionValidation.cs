@@ -45,12 +45,9 @@ internal static class VisionValidation
     public static int ClampMirror(int idx, int maxExclusive)
     {
         if (maxExclusive <= 1) return 0;
-        while (idx < 0 || idx >= maxExclusive)
-        {
-            if (idx < 0) idx = -idx;
-            if (idx >= maxExclusive) idx = (maxExclusive - 1) * 2 - idx;
-        }
-        return idx;
+        long period = 2L * (maxExclusive - 1);
+        long r = ((long)idx % period + period) % period;
+        return (int)(r < maxExclusive ? r : period - r);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
