@@ -125,6 +125,8 @@ public static class JpegEncoder
     public static byte[] Encode(ReadOnlyImageView<Rgb24> view, int quality = 90)
     {
         VisionValidation.EnsureNonEmpty(view);
+        if (view.Width > ushort.MaxValue || view.Height > ushort.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(view), $"JPEG dimensions ({view.Width}x{view.Height}) exceed maximum SOF0 size ({ushort.MaxValue}).");
         int q = Math.Clamp(quality, 1, 100);
         int scale = q < 50 ? 5000 / q : 200 - q * 2;
 

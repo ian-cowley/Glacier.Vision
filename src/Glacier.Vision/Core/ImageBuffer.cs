@@ -261,12 +261,12 @@ public readonly ref struct ReadOnlyImageView<T> where T : unmanaged
         ArgumentOutOfRangeException.ThrowIfNegative(y);
         ArgumentOutOfRangeException.ThrowIfNegative(width);
         ArgumentOutOfRangeException.ThrowIfNegative(height);
-        if (x + width > Width || y + height > Height)
+        if (x > Width || width > Width - x || y > Height || height > Height - y)
             throw new ArgumentOutOfRangeException(nameof(width), "ROI exceeds image bounds.");
         if (width == 0 || height == 0)
             return new ReadOnlyImageView<T>(ReadOnlySpan<T>.Empty, 0, 0, 0);
-        int offset = y * Stride + x;
-        int len = (height - 1) * Stride + width;
+        int offset = checked(y * Stride + x);
+        int len = checked((height - 1) * Stride + width);
         return new ReadOnlyImageView<T>(_data.Slice(offset, len), width, height, Stride);
     }
 }
@@ -338,12 +338,12 @@ public readonly ref struct ImageView<T> where T : unmanaged
         ArgumentOutOfRangeException.ThrowIfNegative(y);
         ArgumentOutOfRangeException.ThrowIfNegative(width);
         ArgumentOutOfRangeException.ThrowIfNegative(height);
-        if (x + width > Width || y + height > Height)
+        if (x > Width || width > Width - x || y > Height || height > Height - y)
             throw new ArgumentOutOfRangeException(nameof(width), "ROI exceeds image bounds.");
         if (width == 0 || height == 0)
             return new ImageView<T>(Span<T>.Empty, 0, 0, 0);
-        int offset = y * Stride + x;
-        int len = (height - 1) * Stride + width;
+        int offset = checked(y * Stride + x);
+        int len = checked((height - 1) * Stride + width);
         return new ImageView<T>(_data.Slice(offset, len), width, height, Stride);
     }
 

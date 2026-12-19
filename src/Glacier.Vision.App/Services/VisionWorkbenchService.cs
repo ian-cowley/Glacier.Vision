@@ -311,21 +311,41 @@ public sealed class VisionWorkbenchService : IDisposable
         }
     }
 
+    public void ReportError(string message)
+    {
+        lock (_execLock)
+        {
+            LatestResult = new PipelineExecutionResult
+            {
+                FrameSequenceId = LatestResult.FrameSequenceId,
+                OriginalRgbaBytes = LatestResult.OriginalRgbaBytes,
+                ProcessedRgbaBytes = LatestResult.ProcessedRgbaBytes,
+                Width = _sourceRgb.Width,
+                Height = _sourceRgb.Height,
+                ActiveBackendLabel = BackendStatus,
+                ErrorMessage = message
+            };
+        }
+    }
+
     public void LoadScene(ProceduralSceneKind scene)
     {
         StopVideoStreamInternal();
-        ActiveScene = scene;
-        CapturePreviousGrayLocked();
-        _sourceRgb.Dispose();
-        _sourceRgb = scene switch
+        lock (_execLock)
         {
-            ProceduralSceneKind.Checkerboard => ProceduralPatterns.CreateCheckerboard(DefaultWidth, DefaultHeight, 32),
-            ProceduralSceneKind.GeometricShapes => ProceduralPatterns.CreateGeometricShapes(DefaultWidth, DefaultHeight),
-            ProceduralSceneKind.NoisyGradient => ProceduralPatterns.CreateNoisyGradient(DefaultWidth, DefaultHeight),
-            _ => ProceduralPatterns.CreateSyntheticScene(DefaultWidth, DefaultHeight)
-        };
-        ActiveSceneLabel = $"{scene} ({_sourceRgb.Width}x{_sourceRgb.Height})";
-        ExecutePipeline();
+            ActiveScene = scene;
+            CapturePreviousGrayLocked();
+            _sourceRgb.Dispose();
+            _sourceRgb = scene switch
+            {
+                ProceduralSceneKind.Checkerboard => ProceduralPatterns.CreateCheckerboard(DefaultWidth, DefaultHeight, 32),
+                ProceduralSceneKind.GeometricShapes => ProceduralPatterns.CreateGeometricShapes(DefaultWidth, DefaultHeight),
+                ProceduralSceneKind.NoisyGradient => ProceduralPatterns.CreateNoisyGradient(DefaultWidth, DefaultHeight),
+                _ => ProceduralPatterns.CreateSyntheticScene(DefaultWidth, DefaultHeight)
+            };
+            ActiveSceneLabel = $"{scene} ({_sourceRgb.Width}x{_sourceRgb.Height})";
+            ExecutePipelineCore(CancellationToken.None);
+        }
     }
 
     public void StartProceduralVideoStream(int width = 480, int height = 360)
@@ -453,72 +473,110 @@ public sealed class VisionWorkbenchService : IDisposable
         StarterPipelinePreset? preset = StarterPresets.FirstOrDefault(p => p.Id == presetId);
         if (preset is null) return;
 
-        Stages.Clear();
-        Stages.AddRange(preset.CreateStages());
-        ViewMode = preset.PreferredViewMode;
-        ShowContoursOverlay = preset.EnableContours;
-        ShowBoundingBoxesOverlay = preset.EnableBoxes;
-        ShowCornersOverlay = preset.EnableCorners;
-        ShowFlowOverlay = preset.EnableOpticalFlow;
-        LoadScene(preset.Scene);
+        StopVideoStreamInternal();
+        lock (_execLock)
+        {
+            Stages.Clear();
+            Stages.AddRange(preset.CreateStages());
+            ViewMode = preset.PreferredViewMode;
+            ShowContoursOverlay = preset.EnableContours;
+            ShowBoundingBoxesOverlay = preset.EnableBoxes;
+            ShowCornersOverlay = preset.EnableCorners;
+            ShowFlowOverlay = preset.EnableOpticalFlow;
+            ActiveScene = preset.Scene;
+            CapturePreviousGrayLocked();
+            _sourceRgb.Dispose();
+            _sourceRgb = preset.Scene switch
+            {
+                ProceduralSceneKind.Checkerboard => ProceduralPatterns.CreateCheckerboard(DefaultWidth, DefaultHeight, 32),
+                ProceduralSceneKind.GeometricShapes => ProceduralPatterns.CreateGeometricShapes(DefaultWidth, DefaultHeight),
+                ProceduralSceneKind.NoisyGradient => ProceduralPatterns.CreateNoisyGradient(DefaultWidth, DefaultHeight),
+                _ => ProceduralPatterns.CreateSyntheticScene(DefaultWidth, DefaultHeight)
+            };
+            ActiveSceneLabel = $"{preset.Scene} ({_sourceRgb.Width}x{_sourceRgb.Height})";
+            ExecutePipelineCore(CancellationToken.None);
+        }
     }
 
     public void AddStage(PipelineStageKind kind)
     {
-        Stages.Add(CreateStage(kind));
-        ExecutePipeline();
+        lock (_execLock)
+        {
+            Stages.Add(CreateStage(kind));
+            ExecutePipelineCore(CancellationToken.None);
+        }
     }
 
     public void RemoveStage(Guid id)
     {
-        Stages.RemoveAll(s => s.Id == id);
-        ExecutePipeline();
+        lock (_execLock)
+        {
+            Stages.RemoveAll(s => s.Id == id);
+            ExecutePipelineCore(CancellationToken.None);
+        }
     }
 
     public void MoveStage(Guid id, int delta)
     {
-        int idx = Stages.FindIndex(s => s.Id == id);
-        if (idx < 0) return;
-        int next = idx + delta;
-        if (next < 0 || next >= Stages.Count) return;
-        (Stages[idx], Stages[next]) = (Stages[next], Stages[idx]);
-        ExecutePipeline();
+        lock (_execLock)
+        {
+            int idx = Stages.FindIndex(s => s.Id == id);
+            if (idx < 0) return;
+            int next = idx + delta;
+            if (next < 0 || next >= Stages.Count) return;
+            (Stages[idx], Stages[next]) = (Stages[next], Stages[idx]);
+            ExecutePipelineCore(CancellationToken.None);
+        }
     }
 
     public void ToggleStage(Guid id)
     {
-        PipelineStageConfig? stage = Stages.FirstOrDefault(s => s.Id == id);
-        if (stage is null) return;
-        stage.Enabled = !stage.Enabled;
-        ExecutePipeline();
+        lock (_execLock)
+        {
+            PipelineStageConfig? stage = Stages.FirstOrDefault(s => s.Id == id);
+            if (stage is null) return;
+            stage.Enabled = !stage.Enabled;
+            ExecutePipelineCore(CancellationToken.None);
+        }
     }
 
     public void UpdateStageParam(Guid id, int paramIndex, float value)
     {
-        PipelineStageConfig? stage = Stages.FirstOrDefault(s => s.Id == id);
-        if (stage is null) return;
-        switch (paramIndex)
+        lock (_execLock)
         {
-            case 1: stage.Param1 = value; break;
-            case 2: stage.Param2 = value; break;
-            case 3: stage.Param3 = value; break;
+            PipelineStageConfig? stage = Stages.FirstOrDefault(s => s.Id == id);
+            if (stage is null) return;
+            switch (paramIndex)
+            {
+                case 1: stage.Param1 = value; break;
+                case 2: stage.Param2 = value; break;
+                case 3: stage.Param3 = value; break;
+            }
+            ExecutePipelineCore(CancellationToken.None);
         }
-        ExecutePipeline();
     }
 
     public void ResetPipeline()
     {
-        Stages.Clear();
-        ExecutePipeline();
+        lock (_execLock)
+        {
+            Stages.Clear();
+            ExecutePipelineCore(CancellationToken.None);
+        }
     }
 
     public Task ExecutePipelineAsync(CancellationToken cancellationToken = default)
     {
-        _pipelineCts?.Cancel();
-        _pipelineCts?.Dispose();
-        var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        _pipelineCts = linked;
-        CancellationToken ct = linked.Token;
+        CancellationTokenSource linked;
+        CancellationToken ct;
+        lock (_execLock)
+        {
+            _pipelineCts?.Cancel();
+            _pipelineCts?.Dispose();
+            linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            _pipelineCts = linked;
+            ct = linked.Token;
+        }
 
         return Task.Run(() =>
         {
@@ -553,10 +611,11 @@ public sealed class VisionWorkbenchService : IDisposable
         using var workGrayB = new ImageBuffer<Gray8>(w, h);
         bool isGray = false;
 
-        var timings = new List<StageTimingTelemetry>(Stages.Count);
+        PipelineStageConfig[] stageSnapshot = Stages.ToArray();
+        var timings = new List<StageTimingTelemetry>(stageSnapshot.Length);
         var totalSw = Stopwatch.StartNew();
 
-        foreach (PipelineStageConfig stage in Stages)
+        foreach (PipelineStageConfig stage in stageSnapshot)
         {
             if (ct.IsCancellationRequested) return;
             if (!stage.Enabled) continue;

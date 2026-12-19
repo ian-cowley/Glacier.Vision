@@ -5,6 +5,7 @@ using Glacier.Vision.Edges;
 using Glacier.Vision.Filters;
 using Glacier.Vision.Gpu;
 using Glacier.Vision.Io;
+using Glacier.Vision.Threshold;
 using Xunit;
 
 namespace Glacier.Vision.Tests;
@@ -37,6 +38,7 @@ public class VisionGpuTests
     }
 
     [Theory]
+    [Trait("Hardware", "Gpu")]
     [MemberData(nameof(AvailableBackends))]
     public void HardwareGpuBackend_MatchesCpuParity_AndExposesZeroCopyDeviceTensor(VisionGpuBackend backend)
     {
@@ -117,9 +119,11 @@ public class VisionGpuTests
         {
             GpuVisionOps.BoxMorphology(gpuGray, gpuBlur, radius: 1, dilate: true);
             GpuVisionOps.BinaryThreshold(gpuBlur, gpuSobel, 128);
+            using var morphHost = gpuBlur.ToHostImage();
+            using var threshCpu = new ImageBuffer<Gray8>(gpuBlur.Width, gpuBlur.Height);
+            Thresholding.Binary(morphHost.AsReadOnlyView(), threshCpu.AsView(), 128);
             using var threshHost = gpuSobel.ToHostImage();
-            foreach (Gray8 p in threshHost.AsReadOnlyView().GetRow(72))
-                Assert.True(p.Value == 0 || p.Value == 255);
+            AssertImageParity(threshCpu.AsReadOnlyView(), threshHost.AsReadOnlyView(), maxAllowedDiff: 0);
         }
     }
 

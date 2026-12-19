@@ -178,16 +178,51 @@ public class VisionStudioWebViewE2ETests
                 Path = Path.Combine(screenshotDir, "vision_initial_onboarding.png")
             });
 
-            // 1. Load Starter Preset -> Edge & Contour Inspector (Overlay mode)
+            // 1. Verify zero Base64 regressions and live <canvas> RGBA rendering on initial view
+            int base64ImgCount = await page.EvaluateAsync<int>("() => document.querySelectorAll('img[src^=\"data:image/\"]').length");
+            Assert.Equal(0, base64ImgCount);
+
+            // 2. Load Starter Preset -> Edge & Contour Inspector (Overlay mode)
             await page.ClickAsync("[data-testid='preset-edge-contour']");
             await page.WaitForSelectorAsync("[data-testid='canvas-overlay']");
             await Assertions.Expect(page.Locator("[data-testid='empty-onboarding-card']")).ToHaveCountAsync(0);
+            bool overlayCanvasNonEmpty = await page.EvaluateAsync<bool>(@"() => {
+                const c = document.getElementById('gv-canvas-overlay-proc');
+                if (!c || c.width <= 0 || c.height <= 0) return false;
+                const data = c.getContext('2d').getImageData(0, 0, Math.min(32, c.width), Math.min(32, c.height)).data;
+                for (let i = 0; i < data.length; i += 4) {
+                    if (data[i + 3] > 0) return true;
+                }
+                return false;
+            }");
+            Assert.True(overlayCanvasNonEmpty, "Overlay canvas did not receive non-empty RGBA pixel data.");
             await page.ScreenshotAsync(new PageScreenshotOptions
             {
                 Path = Path.Combine(screenshotDir, "vision_overlay_contours.png")
             });
 
-            // 2. Switch to Side-by-Side & Split modes
+            // 3. Verify initial static frame has zero fake optical-flow lines, then test Corner preset + Video stream + real flow + v2 stages
+            int staticFlowLines = await page.Locator("svg.gv-overlay-svg line").CountAsync();
+            Assert.Equal(0, staticFlowLines);
+            await page.ClickAsync("[data-testid='preset-corner-keypoint']");
+            await page.WaitForSelectorAsync("[data-testid='canvas-overlay']");
+
+            await page.ClickAsync("[data-testid='video-stream-btn']");
+            await Assertions.Expect(page.Locator("[data-testid='hud-dimensions']")).ToContainTextAsync("480x360");
+            await page.ClickAsync("[data-testid='video-step-btn']");
+            await page.WaitForTimeoutAsync(150);
+
+            await page.SelectOptionAsync("[data-testid='add-stage-select']", "CameraUndistort");
+            await page.ClickAsync("[data-testid='add-stage-btn']");
+            await page.SelectOptionAsync("[data-testid='add-stage-select']", "DepthColormap");
+            await page.ClickAsync("[data-testid='add-stage-btn']");
+            await Assertions.Expect(page.Locator("[data-testid='hud-steady-bytes']")).ToContainTextAsync("0 B");
+
+            // Verify GPU backend selector exists and restores CPU AVX-512 cleanly
+            await page.SelectOptionAsync("[data-testid='backend-select']", "CpuSimd");
+            await Assertions.Expect(page.Locator("[data-testid='hud-backend']")).ToContainTextAsync("CPU (AVX-512 SIMD)");
+
+            // 4. Switch to Side-by-Side & Split modes
             await page.ClickAsync("[data-testid='view-side-btn']");
             await page.WaitForSelectorAsync("[data-testid='canvas-side-by-side']");
             await page.ClickAsync("[data-testid='view-split-btn']");
@@ -197,7 +232,7 @@ public class VisionStudioWebViewE2ETests
                 Path = Path.Combine(screenshotDir, "vision_split_view.png")
             });
 
-            // 3. Toggle Light Theme ([data-theme="light"]) and back to Dark
+            // 5. Toggle Light Theme ([data-theme="light"]) and back to Dark
             await page.ClickAsync("[data-testid='theme-toggle-btn']");
             await Assertions.Expect(page.Locator("html")).ToHaveAttributeAsync("data-theme", "light");
             await Assertions.Expect(page.Locator("[data-testid='vision-shell']")).ToHaveAttributeAsync("data-theme", "light");
@@ -208,9 +243,11 @@ public class VisionStudioWebViewE2ETests
             await page.ClickAsync("[data-testid='theme-toggle-btn']");
             await Assertions.Expect(page.Locator("html")).ToHaveAttributeAsync("data-theme", "dark");
 
-            // 4. Open HelpDrawer, search for Canny, screenshot, and dismiss with Escape key
+            // 6. Open HelpDrawer, search for Canny and Undistort, screenshot, and dismiss with Escape key
             await page.ClickAsync("[data-testid='help-toggle-btn']");
             await page.WaitForSelectorAsync("[data-testid='help-drawer'][role='dialog']");
+            await page.FillAsync("[data-testid='help-search-input']", "Undistort");
+            await page.WaitForSelectorAsync("[data-testid='help-algo-undistort']");
             await page.FillAsync("[data-testid='help-search-input']", "Canny");
             await page.WaitForSelectorAsync("[data-testid='help-algo-canny']");
             await page.ScreenshotAsync(new PageScreenshotOptions
@@ -220,7 +257,10 @@ public class VisionStudioWebViewE2ETests
             await page.Keyboard.PressAsync("Escape");
             await Assertions.Expect(page.Locator("[data-testid='help-drawer']")).ToHaveCountAsync(0);
 
-            // 5. 110% CSS Zoom Containment check (zero horizontal/vertical overflow or clipped HUD controls)
+            int finalBase64Count = await page.EvaluateAsync<int>("() => document.querySelectorAll('img[src^=\"data:image/\"]').length");
+            Assert.Equal(0, finalBase64Count);
+
+            // 7. 110% CSS Zoom Containment check (zero horizontal/vertical overflow or clipped HUD controls)
             await page.EvaluateAsync("() => window.glacierVision.setZoom(110)");
             await page.WaitForTimeoutAsync(150);
             bool zoomContained = await page.EvaluateAsync<bool>(@"() => {

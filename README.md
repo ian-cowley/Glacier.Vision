@@ -87,6 +87,8 @@ Reproduce with `dotnet run --project benchmarks/Glacier.Vision.Benchmarks/Glacie
 ## Go Deeper
 
 - [Tutorial: Getting Started](docs/tutorials/01_getting_started.md) — build a grayscale + Canny edge pipeline in pure C#
+- [Tutorial: Glacier.Vision 2.0 Deep Dive](docs/tutorials/02_v2_deep_dive.md) — AVX-512 pipelines, `Vision.Gpu`, `Vision.Neural`, 3D stereo, and video I/O
+- [User Manual](docs/manual.md) — operator guide for `Glacier.Vision` and `Glacier Vision Studio`
 - [Usage & Integration Recipes](USAGE.md) — end-to-end recipes and `Glacier Vision Studio` guide
 - [How-To: Zero-Allocation Pipelines](docs/how-to/custom_pipeline_zero_alloc.md) — remove per-frame GC allocations
 - [Architecture Blueprint](ARCHITECTURE.md) — Arc42 specification (`DMC-GLACIER-VISION-040-001`)

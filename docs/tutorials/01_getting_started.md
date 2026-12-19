@@ -55,6 +55,8 @@ File.WriteAllBytes("edges.png", png);
 
 ## Next Steps
 
+- Continue to [Tutorial: Glacier.Vision 2.0 Deep Dive](02_v2_deep_dive.md) for AVX-512 pipelines, `Glacier.Vision.Gpu`, `Glacier.Vision.Neural`, 3D stereo/PnP, and video streaming.
+- Read the [User Manual](../manual.md) for buffer lifecycles, operators, and `Glacier Vision Studio` shortcuts.
 - Read [How-To: Build Zero-Allocation Pipelines](../how-to/custom_pipeline_zero_alloc.md) for `VisionArena`, `PinnedImageBuffer<T>`, and `Glacier.Vision.Gpu` (`VisionGpuContext` / `GpuImageBuffer<T>`).
 - Read [API Reference](../reference/api_surface.md) for `CameraCalibration3D`, `StereoVision`, `DisDense`, `VisionOnnxSession`, and `Glacier.Vision.Video`.
 - Check [Benchmarks](../benchmarks.md) for `v2.0` CPU AVX-512, CUDA, AMD ROCm/HIP, Vulkan, Direct3D 12, and ONNX throughput numbers.
