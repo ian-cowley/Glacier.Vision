@@ -14,7 +14,7 @@
     <NoWarn>$(NoWarn);CS1591</NoWarn>
 
     <PackageId>Glacier.Vision.Video</PackageId>
-    <Version>2.0.1</Version>
+    <Version>2.1.0</Version>
     <Authors>Ian Cowley</Authors>
     <Company>Glacier Software</Company>
     <Description>Zero-reflection Native AOT video frame ingestion and recording (Windows MediaFoundation COM vtables with D3D11VA, lazy FFmpeg native binding, and cross-platform MJPEG-AVI recorder) for Glacier.Vision.</Description>

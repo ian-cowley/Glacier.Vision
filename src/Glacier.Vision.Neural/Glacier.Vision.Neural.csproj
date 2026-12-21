@@ -14,7 +14,7 @@
     <NoWarn>$(NoWarn);CS1591</NoWarn>
 
     <PackageId>Glacier.Vision.Neural</PackageId>
-    <Version>2.0.1</Version>
+    <Version>2.1.0</Version>
     <Authors>Ian Cowley</Authors>
     <Company>Glacier Software</Company>
     <Description>Zero-allocation Native AOT ONNX vision pipelines (YOLO11/RT-DETR, SAM2/YOLO-Seg, DINOv2/CLIP, Depth Anything V2, RAFT, PP-OCR) powered by Glacier.Onnx and Glacier.Vision.Gpu.</Description>
