@@ -2,6 +2,23 @@
 
 All notable changes to `Glacier.Vision` are documented in this file.
 
+## [2.1.0] — 2026-12-21
+
+### Added
+- Bare-metal Apple Silicon Metal 4 backend and MSL vision kernels (`MetalVisionShaders.cs`: `rgb24_to_gray8`, `resize_bilinear_u8`, `gaussian_blur_u8`, `sobel_u8`, `fused_preprocess_nchw`) wired into `VisionGpuContext.cs`, `GpuImageBuffer.cs`, and `GpuVisionOps.cs`, with `MetalVisionTests.cs`.
+
+### Changed
+- Bumped `Glacier.Vision`, `Glacier.Vision.Gpu`, `Glacier.Vision.Neural`, `Glacier.Vision.Video`, and `Glacier.Vision.App` to `2.1.0`, and aligned NuGet dependencies: `Glacier.Gpu` `2.0.0 -> 2.1.0`, `Glacier.Graphics` `2.0.0 -> 2.1.0`, `Glacier.Media` `1.2.0 -> 1.3.0`, `Glacier.Onnx` `2.0.0 -> 2.1.0`, `Glacier.Onnx.Gpu` `2.0.0 -> 2.1.0`, `Glacier.Tensor` `2.0.0 -> 2.1.0`.
+- Hardening since `v2.0.1`: BMP/PNM/slice/FFmpeg validation fixes, HLSL threshold parity, and Vision Studio locking (`ImageCodecBridge.cs`, `FFmpegVideoSource.cs`, `ImageBuffer.cs`, `VisionValidation.cs`, `VisionWorkbenchService.cs`, `SecurityHardeningTests.cs`).
+
+### Verified Apple M6 Benchmarks
+Measured on `MTLGPUFamilyApple11`, `macOS 27.3.0`, `.NET 10.0.16`, Release, `1920x1080` (`DOTNET_GCHeapHardLimit=0x200000000`):
+- `vision_rgb24_to_gray8`: `14,300.7 MP/s` (median `0.1450 ms`).
+- `vision_resize_bilinear_u8` (`1920x1080 -> 1920x1080`): `13,149.0 MP/s` (median `0.1577 ms`).
+- `vision_gaussian_blur_u8` (`r=2`): `4,396.9 MP/s` (median `0.4716 ms`).
+- `vision_sobel_u8`: `13,386.7 MP/s` (median `0.1549 ms`).
+- `vision_fused_preprocess_nchw` (`-> NCHW float`): `5,322.4 MP/s` (median `0.3896 ms`).
+
 ## [2.0.1] — 2026-12-15
 
 ### Changed
