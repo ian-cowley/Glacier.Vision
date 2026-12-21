@@ -12,8 +12,8 @@ using Vortice.Direct3D12;
 namespace Glacier.Vision.Gpu;
 
 /// <summary>
-/// Device-resident 2D image or planar tensor buffer allocated directly in hardware GPU VRAM
-/// (CUDA <c>CUdeviceptr</c>, AMD HIP <c>hipDeviceptr_t</c>, Vulkan <c>VkBuffer</c>, or D3D12 <c>ID3D12Resource</c>)
+/// Device-resident 2D image or planar tensor buffer allocated directly in hardware GPU VRAM or Apple Silicon UMA
+/// (CUDA <c>CUdeviceptr</c>, AMD HIP <c>hipDeviceptr_t</c>, Vulkan <c>VkBuffer</c>, D3D12 <c>ID3D12Resource</c>, or Metal <c>MTLBuffer</c>)
 /// with zero-copy <see cref="DeviceResidentTensor{T}"/> interop.
 /// </summary>
 public sealed unsafe class GpuImageBuffer<T> : IDisposable where T : unmanaged
@@ -22,6 +22,7 @@ public sealed unsafe class GpuImageBuffer<T> : IDisposable where T : unmanaged
     private IntPtr _devicePtr;
     private VulkanDeviceBuffer? _vulkanBuffer;
     private ID3D12Resource? _d3dResource;
+    private IntPtr _metalBuffer;
     private int _disposed;
 
     /// <summary>Owning GPU compute context.</summary>
@@ -54,6 +55,7 @@ public sealed unsafe class GpuImageBuffer<T> : IDisposable where T : unmanaged
     internal IntPtr NativeDevicePointer => _devicePtr;
     internal VulkanDeviceBuffer? VulkanBuffer => _vulkanBuffer;
     internal ID3D12Resource? D3D12Resource => _d3dResource;
+    internal IntPtr MetalBufferHandle => _metalBuffer;
 
     private GpuImageBuffer(
         VisionGpuContext context,
@@ -159,8 +161,31 @@ public sealed unsafe class GpuImageBuffer<T> : IDisposable where T : unmanaged
                 AllocateD3D12Windows(allocBytes);
                 break;
 
+            case VisionGpuBackend.Metal:
+                if (!OperatingSystem.IsMacOS())
+                    throw new PlatformNotSupportedException("Apple Metal is only supported on macOS.");
+                AllocateMetalMacOS(allocBytes);
+                break;
+
             default:
                 throw new PlatformNotSupportedException($"Unsupported GPU backend '{_context.Backend}'.");
+        }
+    }
+
+    [SupportedOSPlatform("macos")]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void AllocateMetalMacOS(ulong allocBytes)
+    {
+        IMetalRuntime runtime = _context.MetalRuntime!;
+        _metalBuffer = runtime.CreateSharedBuffer(_context.MetalDevice, (nuint)allocBytes);
+        if (_metalBuffer == IntPtr.Zero)
+            throw new OutOfMemoryException($"Metal newBufferWithLength:{allocBytes} failed.");
+        _devicePtr = runtime.GetBufferContents(_metalBuffer);
+        if (_devicePtr == IntPtr.Zero)
+        {
+            runtime.ReleaseObject(_metalBuffer);
+            _metalBuffer = IntPtr.Zero;
+            throw new InvalidOperationException("Metal MTLBuffer.contents returned null for StorageModeShared buffer.");
         }
     }
 
@@ -238,6 +263,12 @@ public sealed unsafe class GpuImageBuffer<T> : IDisposable where T : unmanaged
                 if (!OperatingSystem.IsWindows())
                     throw new PlatformNotSupportedException("Direct3D 12 is only supported on Windows.");
                 UploadD3D12Windows(bytes);
+                break;
+
+            case VisionGpuBackend.Metal:
+                // Zero-copy Apple Silicon UMA (MTLResourceStorageModeShared).
+                fixed (byte* p = bytes)
+                    Buffer.MemoryCopy(p, (void*)_devicePtr, (long)SizeInBytes, bytes.Length);
                 break;
         }
     }
@@ -338,6 +369,12 @@ public sealed unsafe class GpuImageBuffer<T> : IDisposable where T : unmanaged
                     throw new PlatformNotSupportedException("Direct3D 12 is only supported on Windows.");
                 DownloadD3D12Windows(destination);
                 break;
+
+            case VisionGpuBackend.Metal:
+                // Zero-copy Apple Silicon UMA (MTLResourceStorageModeShared).
+                fixed (byte* p = destination)
+                    Buffer.MemoryCopy((void*)_devicePtr, p, destination.Length, destination.Length);
+                break;
         }
     }
 
@@ -387,7 +424,7 @@ public sealed unsafe class GpuImageBuffer<T> : IDisposable where T : unmanaged
 
         ulong gva = _context.Backend switch
         {
-            VisionGpuBackend.Cuda or VisionGpuBackend.Hip => (ulong)_devicePtr,
+            VisionGpuBackend.Cuda or VisionGpuBackend.Hip or VisionGpuBackend.Metal => (ulong)_devicePtr,
             VisionGpuBackend.Direct3D12 => OperatingSystem.IsWindows() ? GetD3D12GvaWindows() : 0UL,
             _ => 0UL
         };
@@ -473,12 +510,29 @@ public sealed unsafe class GpuImageBuffer<T> : IDisposable where T : unmanaged
                     if (OperatingSystem.IsWindows())
                         DisposeD3D12Windows();
                     break;
+
+                case VisionGpuBackend.Metal:
+                    if (OperatingSystem.IsMacOS())
+                        DisposeMetalMacOS();
+                    break;
             }
         }
         catch (Exception ex)
         {
             System.Diagnostics.Trace.TraceWarning($"[GpuImageBuffer] Dispose warning: {ex.Message}");
         }
+    }
+
+    [SupportedOSPlatform("macos")]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void DisposeMetalMacOS()
+    {
+        if (_metalBuffer != IntPtr.Zero)
+        {
+            _context.MetalRuntime!.ReleaseObject(_metalBuffer);
+            _metalBuffer = IntPtr.Zero;
+        }
+        _devicePtr = IntPtr.Zero;
     }
 
     [SupportedOSPlatform("windows")]

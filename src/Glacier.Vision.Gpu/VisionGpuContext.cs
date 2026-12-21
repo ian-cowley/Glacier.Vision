@@ -26,7 +26,7 @@ public enum VisionGpuBackend
 
 /// <summary>
 /// Honest hardware GPU compute context for <c>Glacier.Vision</c>, managing native device engines
-/// (CUDA SASS/PTX, AMD ROCm/HIP COv5 HSACO, cross-platform Vulkan SPIR-V, and Windows D3D12 HLSL),
+/// (CUDA SASS/PTX, AMD ROCm/HIP COv5 HSACO, cross-platform Vulkan SPIR-V, Windows D3D12 HLSL, and Apple Silicon Metal 4 MSL),
 /// compiled compute pipelines, and device memory lifecycle.
 /// </summary>
 public sealed unsafe class VisionGpuContext : IDisposable
@@ -72,6 +72,22 @@ public sealed unsafe class VisionGpuContext : IDisposable
     private byte[]? _d3dMorph;
     private byte[]? _d3dThreshold;
 
+    private IMetalRuntime? _metalRuntime;
+    private IntPtr _metalDevice;
+    private IntPtr _metalCommandQueue;
+    private IntPtr _metalLibrary;
+    private IntPtr _mtlPsoRgb2Gray;
+    private IntPtr _mtlPsoPreprocess;
+    private IntPtr _mtlPsoBlur;
+    private IntPtr _mtlPsoSobel;
+    private IntPtr _mtlPsoResize;
+    private nuint _mtlMaxThreadsRgb2Gray;
+    private nuint _mtlMaxThreadsPreprocess;
+    private nuint _mtlMaxThreadsBlur;
+    private nuint _mtlMaxThreadsSobel;
+    private nuint _mtlMaxThreadsResize;
+    private int _mtlThreadExecutionWidth = 32;
+
     private int _disposed;
 
     /// <summary>Active GPU backend.</summary>
@@ -93,6 +109,10 @@ public sealed unsafe class VisionGpuContext : IDisposable
     internal AmdRdnaEngine? HipEngine => _hipEngine;
     internal VulkanEngine? VulkanEngine => _vulkanEngine;
     internal D3D12ComputeEngine? D3D12Engine => _d3dEngine;
+    internal IMetalRuntime? MetalRuntime => _metalRuntime;
+    internal IntPtr MetalDevice => _metalDevice;
+    internal IntPtr MetalCommandQueue => _metalCommandQueue;
+    internal int MetalThreadExecutionWidth => _mtlThreadExecutionWidth;
 
     private VisionGpuContext(
         VisionGpuBackend backend,
@@ -100,7 +120,10 @@ public sealed unsafe class VisionGpuContext : IDisposable
         NvidiaSassEngine? cudaEngine = null,
         AmdRdnaEngine? hipEngine = null,
         VulkanEngine? vulkanEngine = null,
-        D3D12ComputeEngine? d3dEngine = null)
+        D3D12ComputeEngine? d3dEngine = null,
+        IMetalRuntime? metalRuntime = null,
+        IntPtr metalDevice = default,
+        IntPtr metalCommandQueue = default)
     {
         _backend = backend;
         _deviceInfo = deviceInfo;
@@ -108,6 +131,9 @@ public sealed unsafe class VisionGpuContext : IDisposable
         _hipEngine = hipEngine;
         _vulkanEngine = vulkanEngine;
         _d3dEngine = d3dEngine;
+        _metalRuntime = metalRuntime;
+        _metalDevice = metalDevice;
+        _metalCommandQueue = metalCommandQueue;
     }
 
     /// <summary>
@@ -124,6 +150,7 @@ public sealed unsafe class VisionGpuContext : IDisposable
             VisionGpuBackend.Metal => OperatingSystem.IsMacOS() && MetalDriver.IsAvailable(),
             VisionGpuBackend.Auto => CuDriver.IsAvailable()
                                      || HipDriver.IsAvailable()
+                                     || (OperatingSystem.IsMacOS() && MetalDriver.IsAvailable())
                                      || VulkanContext.IsSupported
                                      || (OperatingSystem.IsWindows() && DirectMlDriver.HasHardwareAdapter),
             _ => false
@@ -142,8 +169,7 @@ public sealed unsafe class VisionGpuContext : IDisposable
             VisionGpuBackend.Hip => CreateHip(),
             VisionGpuBackend.Vulkan => CreateVulkan(),
             VisionGpuBackend.Direct3D12 => CreateDirect3D12(),
-            VisionGpuBackend.Metal => throw new PlatformNotSupportedException(
-                "Apple Metal GPU backend is only supported on macOS / Apple Silicon hardware."),
+            VisionGpuBackend.Metal => CreateMetal(),
             VisionGpuBackend.Auto => CreateAuto(),
             _ => throw new ArgumentOutOfRangeException(nameof(preferred), preferred, "Unknown GPU backend.")
         };
@@ -165,6 +191,12 @@ public sealed unsafe class VisionGpuContext : IDisposable
             catch (Exception ex) { failures.Add($"HIP: {ex.Message}"); }
         }
 
+        if (OperatingSystem.IsMacOS() && MetalDriver.IsAvailable())
+        {
+            try { return CreateMetal(); }
+            catch (Exception ex) { failures.Add($"Metal: {ex.Message}"); }
+        }
+
         if (VulkanContext.IsSupported)
         {
             try { return CreateVulkan(); }
@@ -178,7 +210,7 @@ public sealed unsafe class VisionGpuContext : IDisposable
         }
 
         string details = failures.Count == 0
-            ? "No supported hardware GPU runtime (CUDA, AMD HIP, Vulkan, or hardware D3D12) detected."
+            ? "No supported hardware GPU runtime (CUDA, AMD HIP, Apple Metal, Vulkan, or hardware D3D12) detected."
             : string.Join("; ", failures);
         throw new PlatformNotSupportedException($"Unable to initialize any hardware Vision GPU backend. {details}");
     }
@@ -276,6 +308,90 @@ public sealed unsafe class VisionGpuContext : IDisposable
             throw new PlatformNotSupportedException("Direct3D 12 Compute is only supported on Windows.");
 
         return CreateDirect3D12Windows();
+    }
+
+    private static VisionGpuContext CreateMetal()
+    {
+        if (!OperatingSystem.IsMacOS())
+            throw new PlatformNotSupportedException("Apple Metal GPU backend is only supported on macOS / Apple Silicon hardware.");
+
+        return CreateMetalMacOS();
+    }
+
+    [SupportedOSPlatform("macos")]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static VisionGpuContext CreateMetalMacOS()
+    {
+        IMetalRuntime runtime = MetalDriver.NativeRuntime;
+        if (!runtime.IsAvailable)
+            throw new PlatformNotSupportedException("Apple Metal runtime (Metal.framework) is unavailable.");
+
+        IntPtr device = IntPtr.Zero;
+        IntPtr commandQueue = IntPtr.Zero;
+        VisionGpuContext? ctx = null;
+        try
+        {
+            device = runtime.CreateDevice(0);
+            if (device == IntPtr.Zero)
+                throw new PlatformNotSupportedException("Metal failed to create default GPU device.");
+
+            MetalDeviceProperties props = runtime.GetDeviceProperties(device);
+            AppleSiliconFamilyInfo familyInfo = MetalDriver.ResolveAppleGpuFamily(
+                props.Name,
+                fam => runtime.SupportsFamily(device, fam));
+
+            // Probe numeric MTLGPUFamily values (Apple11=1011, Metal3=5001, Metal4=5002)
+            // without referencing post-2.0.0 enum member names so published NuGet builds pass.
+            bool supportsApple11 = runtime.SupportsFamily(device, (MTLGPUFamily)1011);
+            bool supportsMetal4 = runtime.SupportsFamily(device, (MTLGPUFamily)5002);
+            bool supportsMetal3 = runtime.SupportsFamily(device, (MTLGPUFamily)5001);
+            string metalTier = supportsMetal4 ? "Metal 4" : (supportsMetal3 ? "Metal 3" : "Metal");
+            string archLabel = supportsApple11 && !familyInfo.Architecture.Contains("Apple11", StringComparison.Ordinal)
+                ? $"{familyInfo.Generation} (Apple11, {metalTier})"
+                : $"{familyInfo.Architecture} ({metalTier})";
+
+            commandQueue = runtime.CreateCommandQueue(device);
+            if (commandQueue == IntPtr.Zero)
+                throw new PlatformNotSupportedException("Metal failed to create MTLCommandQueue.");
+
+            var deviceInfo = new GpuDeviceInfo(
+                DeviceName: string.IsNullOrWhiteSpace(props.Name) ? familyInfo.Generation : props.Name,
+                DeviceType: GpuDeviceType.AppleSiliconMetal,
+                Architecture: archLabel,
+                ComputeUnitsOrSms: familyInfo.EstimatedGpuCores,
+                TotalMemoryBytes: (long)props.RecommendedMaxWorkingSetSize,
+                IsUnifiedMemory: props.HasUnifiedMemory,
+                SupportsPersistentRingBuffer: false,
+                SupportsIntegerDotProduct: false,
+                PreferDeviceLocalStaging: false,
+                WarpSize: 32);
+
+            ctx = new VisionGpuContext(
+                VisionGpuBackend.Metal,
+                deviceInfo,
+                metalRuntime: runtime,
+                metalDevice: device,
+                metalCommandQueue: commandQueue);
+            device = IntPtr.Zero;
+            commandQueue = IntPtr.Zero;
+
+            ctx.CompileMetalKernelsMacOS();
+            return ctx;
+        }
+        catch (PlatformNotSupportedException)
+        {
+            ctx?.Dispose();
+            if (commandQueue != IntPtr.Zero) runtime.ReleaseObject(commandQueue);
+            if (device != IntPtr.Zero) runtime.ReleaseObject(device);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            ctx?.Dispose();
+            if (commandQueue != IntPtr.Zero) runtime.ReleaseObject(commandQueue);
+            if (device != IntPtr.Zero) runtime.ReleaseObject(device);
+            throw new PlatformNotSupportedException($"Failed to initialize Apple Metal Vision GPU context: {ex.Message}", ex);
+        }
     }
 
     [SupportedOSPlatform("windows")]
@@ -391,6 +507,50 @@ public sealed unsafe class VisionGpuContext : IDisposable
         _d3dThreshold = Compiler.Compile(HlslVisionShaders.BinaryThresholdU8, "CSMain", "vision_thresh.hlsl", "cs_5_0").ToArray();
     }
 
+    [SupportedOSPlatform("macos")]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void CompileMetalKernelsMacOS()
+    {
+        IMetalRuntime runtime = _metalRuntime!;
+        _metalLibrary = runtime.CompileLibrary(_metalDevice, MetalVisionShaders.CombinedLibrary, out string? libErr);
+        if (_metalLibrary == IntPtr.Zero)
+            throw new InvalidOperationException($"Metal MSL library compilation failed: {libErr ?? "unknown error"}");
+
+        (_mtlPsoRgb2Gray, _mtlMaxThreadsRgb2Gray) = CreateMetalPipelineMacOS("vision_rgb24_to_gray8");
+        (_mtlPsoResize, _mtlMaxThreadsResize) = CreateMetalPipelineMacOS("vision_resize_bilinear_u8");
+        (_mtlPsoBlur, _mtlMaxThreadsBlur) = CreateMetalPipelineMacOS("vision_gaussian_blur_u8");
+        (_mtlPsoSobel, _mtlMaxThreadsSobel) = CreateMetalPipelineMacOS("vision_sobel_u8");
+        (_mtlPsoPreprocess, _mtlMaxThreadsPreprocess) = CreateMetalPipelineMacOS("vision_fused_preprocess_nchw");
+    }
+
+    [SupportedOSPlatform("macos")]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private (IntPtr Pso, nuint MaxThreads) CreateMetalPipelineMacOS(string functionName)
+    {
+        IMetalRuntime runtime = _metalRuntime!;
+        IntPtr fn = runtime.GetFunction(_metalLibrary, functionName);
+        if (fn == IntPtr.Zero)
+            throw new InvalidOperationException($"Metal MSL kernel function '{functionName}' not found.");
+
+        try
+        {
+            IntPtr pso = runtime.CreateComputePipelineState(_metalDevice, fn, out string? err);
+            if (pso == IntPtr.Zero)
+                throw new InvalidOperationException($"Metal pipeline state creation failed for '{functionName}': {err ?? "unknown error"}");
+
+            nuint maxThreads = runtime.GetMaxTotalThreadsPerThreadgroup(pso);
+            nuint execWidth = runtime.GetThreadExecutionWidth(pso);
+            if (execWidth > 0)
+                _mtlThreadExecutionWidth = (int)execWidth;
+
+            return (pso, maxThreads);
+        }
+        finally
+        {
+            runtime.ReleaseObject(fn);
+        }
+    }
+
     internal void EnsureCudaCurrent()
     {
         ObjectDisposedException.ThrowIf(IsDisposed, this);
@@ -452,6 +612,34 @@ public sealed unsafe class VisionGpuContext : IDisposable
         _ => throw new ArgumentOutOfRangeException(nameof(id))
     };
 
+    internal IntPtr GetMetalPipeline(VisionKernelId id, out nuint maxThreads)
+    {
+        switch (id)
+        {
+            case VisionKernelId.Rgb24ToGray8:
+                maxThreads = _mtlMaxThreadsRgb2Gray;
+                return _mtlPsoRgb2Gray;
+            case VisionKernelId.ResizeBilinearU8:
+                maxThreads = _mtlMaxThreadsResize;
+                return _mtlPsoResize;
+            case VisionKernelId.GaussianBlurU8:
+                maxThreads = _mtlMaxThreadsBlur;
+                return _mtlPsoBlur;
+            case VisionKernelId.SobelU8:
+                maxThreads = _mtlMaxThreadsSobel;
+                return _mtlPsoSobel;
+            case VisionKernelId.FusedPreprocessNchw:
+                maxThreads = _mtlMaxThreadsPreprocess;
+                return _mtlPsoPreprocess;
+            case VisionKernelId.BoxMorphU8:
+            case VisionKernelId.BinaryThresholdU8:
+                throw new NotSupportedException(
+                    $"Kernel '{id}' is supported on CUDA, AMD HIP, and Direct3D 12 backends, not yet in the Apple Metal MSL bundle.");
+            default:
+                throw new ArgumentOutOfRangeException(nameof(id));
+        }
+    }
+
     /// <summary>Blocks until all queued GPU work on the active device completes.</summary>
     public void Synchronize()
     {
@@ -470,6 +658,9 @@ public sealed unsafe class VisionGpuContext : IDisposable
                 break;
             case VisionGpuBackend.Direct3D12:
                 _d3dEngine!.Synchronize();
+                break;
+            case VisionGpuBackend.Metal:
+                // Metal vision dispatches wait until command buffer completion before returning.
                 break;
         }
     }
@@ -520,10 +711,40 @@ public sealed unsafe class VisionGpuContext : IDisposable
                 _d3dEngine.Dispose();
                 _d3dEngine = null;
             }
+
+            if (_metalRuntime is not null && OperatingSystem.IsMacOS())
+            {
+                DisposeMetalMacOS();
+            }
         }
         catch (Exception ex)
         {
             System.Diagnostics.Trace.TraceWarning($"[VisionGpuContext] Dispose warning: {ex.Message}");
+        }
+    }
+
+    [SupportedOSPlatform("macos")]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void DisposeMetalMacOS()
+    {
+        IMetalRuntime runtime = _metalRuntime!;
+        ReleaseIfNonZero(runtime, ref _mtlPsoRgb2Gray);
+        ReleaseIfNonZero(runtime, ref _mtlPsoResize);
+        ReleaseIfNonZero(runtime, ref _mtlPsoBlur);
+        ReleaseIfNonZero(runtime, ref _mtlPsoSobel);
+        ReleaseIfNonZero(runtime, ref _mtlPsoPreprocess);
+        ReleaseIfNonZero(runtime, ref _metalLibrary);
+        ReleaseIfNonZero(runtime, ref _metalCommandQueue);
+        ReleaseIfNonZero(runtime, ref _metalDevice);
+        _metalRuntime = null;
+    }
+
+    private static void ReleaseIfNonZero(IMetalRuntime runtime, ref IntPtr handle)
+    {
+        if (handle != IntPtr.Zero)
+        {
+            runtime.ReleaseObject(handle);
+            handle = IntPtr.Zero;
         }
     }
 }
