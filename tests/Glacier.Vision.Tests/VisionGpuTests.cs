@@ -19,7 +19,8 @@ public class VisionGpuTests
             VisionGpuBackend.Cuda,
             VisionGpuBackend.Hip,
             VisionGpuBackend.Vulkan,
-            VisionGpuBackend.Direct3D12
+            VisionGpuBackend.Direct3D12,
+            VisionGpuBackend.Metal
         })
         {
             if (VisionGpuContext.IsBackendAvailable(backend))
@@ -110,8 +111,8 @@ public class VisionGpuTests
             maxTensorDiff = MathF.Max(maxTensorDiff, MathF.Abs(cpuNchw[i] - gpuNchw[i]));
         Assert.True(maxTensorDiff < 0.02f, $"Max NCHW fused preprocess diff {maxTensorDiff} on {backend}");
 
-        // Morphology & Binary threshold on backends supporting them; Vulkan throws NotSupportedException honestly
-        if (backend == VisionGpuBackend.Vulkan)
+        // Morphology & Binary threshold on backends supporting them; Vulkan and Metal throw NotSupportedException honestly
+        if (backend is VisionGpuBackend.Vulkan or VisionGpuBackend.Metal)
         {
             Assert.Throws<NotSupportedException>(() => GpuVisionOps.BinaryThreshold(gpuGray, gpuBlur, 128));
         }

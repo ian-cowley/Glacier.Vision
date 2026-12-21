@@ -11,7 +11,7 @@ namespace Glacier.Vision.Gpu;
 
 /// <summary>
 /// Device-resident GPU computer vision operations executing compiled CUDA PTX, AMD HIP COv5 HSACO,
-/// Vulkan SPIR-V, and Direct3D 12 HLSL kernels without CPU round-trips.
+/// Vulkan SPIR-V, Direct3D 12 HLSL, and Apple Silicon Metal 4 MSL kernels without CPU round-trips.
 /// </summary>
 public static unsafe class GpuVisionOps
 {
@@ -83,6 +83,25 @@ public static unsafe class GpuVisionOps
                     (uint)((w + 63) / 64),
                     (uint)((h + 15) / 16),
                     root);
+                break;
+            }
+            case VisionGpuBackend.Metal:
+            {
+                var p = new MetalRgb2GrayParams
+                {
+                    Width = w,
+                    Height = h,
+                    SrcStrideBytes = srcStride,
+                    DstStrideBytes = dstStride
+                };
+                DispatchMetal(
+                    ctx,
+                    VisionKernelId.Rgb24ToGray8,
+                    srcRgb.MetalBufferHandle,
+                    dstGray.MetalBufferHandle,
+                    (uint)w,
+                    (uint)h,
+                    MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref p, 1)));
                 break;
             }
         }
@@ -213,6 +232,34 @@ public static unsafe class GpuVisionOps
                     root);
                 break;
             }
+            case VisionGpuBackend.Metal:
+            {
+                var p = new MetalFusedPreprocessParams
+                {
+                    SrcW = srcW,
+                    SrcH = srcH,
+                    SrcStrideBytes = srcStride,
+                    DstW = dstW,
+                    DstH = dstH,
+                    Scale = scale,
+                    MeanR = meanR,
+                    MeanG = meanG,
+                    MeanB = meanB,
+                    InvStdR = invStdR,
+                    InvStdG = invStdG,
+                    InvStdB = invStdB,
+                    SwapRB = swap
+                };
+                DispatchMetal(
+                    ctx,
+                    VisionKernelId.FusedPreprocessNchw,
+                    srcRgb.MetalBufferHandle,
+                    dstNchw.MetalBufferHandle,
+                    (uint)dstW,
+                    (uint)dstH,
+                    MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref p, 1)));
+                break;
+            }
         }
 
         return dstNchw.AsDeviceTensor(1, 3, dstH, dstW);
@@ -287,6 +334,27 @@ public static unsafe class GpuVisionOps
                 DispatchD3D12(ctx, VisionKernelId.GaussianBlurU8, src.D3D12Resource!, dst.D3D12Resource!, (uint)((w + 63) / 64), (uint)((h + 15) / 16), root);
                 break;
             }
+            case VisionGpuBackend.Metal:
+            {
+                var p = new MetalGaussianBlurParams
+                {
+                    Width = w,
+                    Height = h,
+                    SrcStrideBytes = srcStride,
+                    DstStrideBytes = dstStride,
+                    Radius = radius,
+                    InvTwoSigmaSq = invTwoSigmaSq
+                };
+                DispatchMetal(
+                    ctx,
+                    VisionKernelId.GaussianBlurU8,
+                    src.MetalBufferHandle,
+                    dst.MetalBufferHandle,
+                    (uint)w,
+                    (uint)h,
+                    MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref p, 1)));
+                break;
+            }
         }
     }
 
@@ -349,6 +417,25 @@ public static unsafe class GpuVisionOps
             {
                 Span<uint> root = [(uint)w, (uint)h, (uint)srcStride, (uint)dstStride];
                 DispatchD3D12(ctx, VisionKernelId.SobelU8, src.D3D12Resource!, dst.D3D12Resource!, (uint)((w + 63) / 64), (uint)((h + 15) / 16), root);
+                break;
+            }
+            case VisionGpuBackend.Metal:
+            {
+                var p = new MetalSobelParams
+                {
+                    Width = w,
+                    Height = h,
+                    SrcStrideBytes = srcStride,
+                    DstStrideBytes = dstStride
+                };
+                DispatchMetal(
+                    ctx,
+                    VisionKernelId.SobelU8,
+                    src.MetalBufferHandle,
+                    dst.MetalBufferHandle,
+                    (uint)w,
+                    (uint)h,
+                    MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref p, 1)));
                 break;
             }
         }
@@ -421,6 +508,27 @@ public static unsafe class GpuVisionOps
                 DispatchD3D12(ctx, VisionKernelId.ResizeBilinearU8, src.D3D12Resource!, dst.D3D12Resource!, (uint)((dstW + 63) / 64), (uint)((dstH + 15) / 16), root);
                 break;
             }
+            case VisionGpuBackend.Metal:
+            {
+                var p = new MetalResizeBilinearParams
+                {
+                    SrcW = srcW,
+                    SrcH = srcH,
+                    SrcStrideBytes = srcStride,
+                    DstW = dstW,
+                    DstH = dstH,
+                    DstStrideBytes = dstStride
+                };
+                DispatchMetal(
+                    ctx,
+                    VisionKernelId.ResizeBilinearU8,
+                    src.MetalBufferHandle,
+                    dst.MetalBufferHandle,
+                    (uint)dstW,
+                    (uint)dstH,
+                    MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref p, 1)));
+                break;
+            }
         }
     }
 
@@ -474,6 +582,9 @@ public static unsafe class GpuVisionOps
             }
             case VisionGpuBackend.Vulkan:
                 _ = ctx.GetVulkanPipeline(VisionKernelId.BoxMorphU8);
+                break;
+            case VisionGpuBackend.Metal:
+                _ = ctx.GetMetalPipeline(VisionKernelId.BoxMorphU8, out _);
                 break;
             case VisionGpuBackend.Direct3D12:
             {
@@ -537,6 +648,9 @@ public static unsafe class GpuVisionOps
             }
             case VisionGpuBackend.Vulkan:
                 _ = ctx.GetVulkanPipeline(VisionKernelId.BinaryThresholdU8);
+                break;
+            case VisionGpuBackend.Metal:
+                _ = ctx.GetMetalPipeline(VisionKernelId.BinaryThresholdU8, out _);
                 break;
             case VisionGpuBackend.Direct3D12:
             {
@@ -608,5 +722,68 @@ public static unsafe class GpuVisionOps
             Math.Max(1u, gy),
             1,
             rootConstants);
+    }
+
+    private static void DispatchMetal(
+        VisionGpuContext ctx,
+        VisionKernelId kernelId,
+        IntPtr srcBuffer,
+        IntPtr dstBuffer,
+        uint width,
+        uint height,
+        ReadOnlySpan<byte> paramBytes)
+    {
+        if (!OperatingSystem.IsMacOS())
+            throw new PlatformNotSupportedException("Apple Metal is only supported on macOS.");
+        DispatchMetalMacOS(ctx, kernelId, srcBuffer, dstBuffer, width, height, paramBytes);
+    }
+
+    [SupportedOSPlatform("macos")]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void DispatchMetalMacOS(
+        VisionGpuContext ctx,
+        VisionKernelId kernelId,
+        IntPtr srcBuffer,
+        IntPtr dstBuffer,
+        uint width,
+        uint height,
+        ReadOnlySpan<byte> paramBytes)
+    {
+        IMetalRuntime runtime = ctx.MetalRuntime!;
+        IntPtr pso = ctx.GetMetalPipeline(kernelId, out nuint maxThreads);
+
+        uint tgW = (uint)Math.Min(16UL, Math.Max(1UL, (ulong)maxThreads));
+        uint tgH = (uint)Math.Min(16UL, Math.Max(1UL, (ulong)maxThreads / tgW));
+        uint groupsX = Math.Max(1u, (width + tgW - 1u) / tgW);
+        uint groupsY = Math.Max(1u, (height + tgH - 1u) / tgH);
+
+        IntPtr cb = runtime.CreateCommandBuffer(ctx.MetalCommandQueue);
+        IntPtr enc = IntPtr.Zero;
+        bool encoded = false;
+        try
+        {
+            enc = runtime.CreateComputeCommandEncoder(cb);
+            runtime.SetComputePipelineState(enc, pso);
+            runtime.SetBuffer(enc, srcBuffer, 0, 0);
+            runtime.SetBuffer(enc, dstBuffer, 0, 1);
+            runtime.SetBytes(enc, paramBytes, 2);
+            runtime.DispatchThreadgroups(enc, MTLSize.Create2D(groupsX, groupsY), MTLSize.Create2D(tgW, tgH));
+            runtime.EndEncoding(enc);
+            encoded = true;
+
+            runtime.Commit(cb);
+            runtime.WaitUntilCompleted(cb);
+        }
+        finally
+        {
+            if (enc != IntPtr.Zero)
+            {
+                if (!encoded)
+                    runtime.EndEncoding(enc);
+                runtime.ReleaseObject(enc);
+            }
+            if (cb != IntPtr.Zero)
+                runtime.ReleaseObject(cb);
+        }
     }
 }
