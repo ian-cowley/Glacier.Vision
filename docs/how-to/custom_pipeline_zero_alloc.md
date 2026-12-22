@@ -1,6 +1,6 @@
 # How-To: Build Zero-Allocation CV Pipelines
 
-This guide shows how to execute `Glacier.Vision` (`v2.0.1`) operators—including `VisionArena` feature extraction and `Glacier.Vision.Gpu` (`Glacier.Gpu 2.0.0`) device buffers—with `0 B` steady-state managed heap allocations.
+This guide shows how to execute `Glacier.Vision` (`v2.1.0`) operators—including `VisionArena` feature extraction and `Glacier.Vision.Gpu` (`Glacier.Gpu 2.1.0`) device buffers—with `0 B` steady-state managed heap allocations.
 
 ## Prerequisites
 
@@ -45,8 +45,8 @@ long allocated = GC.GetAllocatedBytesForCurrentThread() - startBytes;
 ## Zero-Alloc Feature & Neural Pipelines
 
 - **Span-Based Features (`VisionArena`):** Use the `Span<T>` overloads of `FeatureDetectors.ConnectedComponents`, `Fast9Corners`, `ShiTomasiCorners`, `CornerSubPix`, `ExtractOrbFeatures`, and `OpticalFlow.DisDense` with pre-allocated destination spans (`0 B/op` verified across VGA and 1080p in `docs/benchmarks.md`).
-- **Device-Resident GPU (`Glacier.Vision.Gpu`):** Reuse `VisionGpuContext` and `GpuImageBuffer<T>` across frames, calling `GpuVisionOps.FusedPreprocessToTensor` + `AsDeviceTensor()` (`Glacier.Tensor 2.0.0` `DeviceResidentTensor<T>`) to feed neural models in VRAM without host round-trips.
-- **Neural ONNX (`Glacier.Vision.Neural`):** `VisionOnnxSession` binds `ExecutionWorkspace` (`Glacier.Onnx 2.0.0`) so steady-state `GraphSession` execution avoids per-frame tensor array churn.
+- **Device-Resident GPU (`Glacier.Vision.Gpu`):** Reuse `VisionGpuContext` and `GpuImageBuffer<T>` across frames, calling `GpuVisionOps.FusedPreprocessToTensor` + `AsDeviceTensor()` (`Glacier.Tensor 2.1.0` `DeviceResidentTensor<T>`) to feed neural models in VRAM or Apple Silicon UMA without host round-trips.
+- **Neural ONNX (`Glacier.Vision.Neural`):** `VisionOnnxSession` binds `ExecutionWorkspace` (`Glacier.Onnx 2.1.0`) so steady-state `GraphSession` execution avoids per-frame tensor array churn.
 
 > [!NOTE]
 > Array-returning convenience overloads (`FindContours`, `HarrisCorners`, `Fast9Corners`, `ExtractOrbFeatures`) allocate managed arrays for variable-length outputs; prefer `Span<T>` overloads inside tight frame loops.

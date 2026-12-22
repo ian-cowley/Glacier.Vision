@@ -2,7 +2,7 @@
 
 ## Why Pure Managed C# Instead of Native OpenCV Wrappers
 
-Native wrappers such as `OpenCvSharp` ship large platform-specific `.dll`, `.so`, and `.dylib` binaries and cross P/Invoke boundaries on every call. `Glacier.Vision` (`v2.0.1`) compiles to Native AOT-compatible managed assemblies (`IsAotCompatible`, `EnableTrimAnalyzer`, `EnableAotAnalyzer`) with zero unmanaged runtime wrappers, integrating `Glacier.Graphics 2.0.0`, `Glacier.Gpu 2.0.0`, `Glacier.Tensor 2.0.0`, and `Glacier.Onnx 2.0.0`.
+Native wrappers such as `OpenCvSharp` ship large platform-specific `.dll`, `.so`, and `.dylib` binaries and cross P/Invoke boundaries on every call. `Glacier.Vision` (`v2.1.0`) compiles to Native AOT-compatible managed assemblies (`IsAotCompatible`, `EnableTrimAnalyzer`, `EnableAotAnalyzer`) with zero unmanaged runtime wrappers, integrating `Glacier.Graphics 2.1.0`, `Glacier.Gpu 2.1.0`, `Glacier.Tensor 2.1.0`, and `Glacier.Onnx 2.1.0`.
 
 Modern `.NET 10` JIT and Native AOT emit hardware `Vector512<T>`, `Vector256<T>`, and `Vector128<T>` instructions directly from portable C# intrinsics. This approach achieves high memory-bandwidth throughput (`0.333 ms` 1080p Batcher `MedianFilter`, `0.678 ms` 1080p `Rgb24ToGray8`) while retaining bounds-checked safety at API boundaries.
 
@@ -18,6 +18,6 @@ Unaligned vector loads across 64-byte CPU cache lines incur split-load penalties
 
 ## Why Explicit Hardware GPU & Neural Offload (`Glacier.Vision.Gpu`, `Glacier.Vision.Neural`)
 
-- `Glacier.Vision.Gpu` (`VisionGpuContext` + `GpuImageBuffer<T>`) compiles and executes real NVIDIA CUDA PTX (`sm_89`), AMD ROCm/HIP COv5 HSACO (`gfx1150`), Vulkan SPIR-V 1.0, and Direct3D 12 HLSL kernels over `Glacier.Gpu 2.0.0`, exposing zero-copy `DeviceResidentTensor<T>` views (`AsDeviceTensor`, `Glacier.Tensor 2.0.0`) and throwing `PlatformNotSupportedException` if requested hardware is absent rather than spoofing on CPU.
-- `Glacier.Vision.Neural` (`VisionOnnxSession`) runs on `Glacier.Onnx 2.0.0` (`GraphSession` + `ExecutionWorkspace` + `RuntimeTensorView`) for zero-allocation steady-state ONNX vision pipelines without native `onnxruntime` binaries.
+- `Glacier.Vision.Gpu` (`VisionGpuContext` + `GpuImageBuffer<T>`) compiles and executes real NVIDIA CUDA PTX (`sm_89`), AMD ROCm/HIP COv5 HSACO (`gfx1150`), Vulkan SPIR-V 1.0, Direct3D 12 HLSL, and Apple Silicon Metal 4 MSL kernels over `Glacier.Gpu 2.1.0`, exposing zero-copy `DeviceResidentTensor<T>` views (`AsDeviceTensor`, `Glacier.Tensor 2.1.0`) and throwing `PlatformNotSupportedException` if requested hardware is absent rather than spoofing on CPU.
+- `Glacier.Vision.Neural` (`VisionOnnxSession`) runs on `Glacier.Onnx 2.1.0` (`GraphSession` + `ExecutionWorkspace` + `RuntimeTensorView`) for zero-allocation steady-state ONNX vision pipelines without native `onnxruntime` binaries.
 - `Glacier.Vision.Video` isolates OS capture behind `IVideoFrameSource` (`MediaFoundationVideoSource` via `[LibraryImport]` + COM vtables, lazy `FFmpegVideoSource`, `ProceduralFrameSource`, and `MjpegAviVideoRecorder`).
