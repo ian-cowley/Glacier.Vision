@@ -1,6 +1,6 @@
-# Benchmarks — Glacier.Vision v2.0.0
+# Benchmarks — Glacier.Vision v2.1.0
 
 See [`../BENCHMARKS.md`](../BENCHMARKS.md) for the canonical hardware benchmark report covering:
 - **CPU AVX-512 SIMD (`640x480` & `1920x1080`)**: zero-allocation (`0 B/op`) `Rgb24ToGray8`, `ToPlanarTensor`, L2-tiled `GaussianBlur`, Batcher `MedianFilter` (`0.333 ms` at 1080p, `2,998.6 FPS`), `Sobel`, `Canny` (`5.232 ms` at 1080p), `CLAHE` (`6.926 ms` at 1080p), `Fast9Corners`, 4-octave `ORB`, and `DIS` dense optical flow.
-- **Hardware GPU Compute (`1920x1080`)**: verified live across **CUDA** (RTX 4060 `sm_89`: `0.044 ms` `Rgb24ToGray8`, `0.032 ms` `FusedNchw 640`), **AMD ROCm/HIP** (Radeon 890M `gfx1150`: `0.167 ms` `Rgb24ToGray8`, `0 B/op`), **Vulkan SPIR-V** (`0.090 ms` `Rgb24ToGray8`), and **Direct3D 12** (`0.321 ms` `Rgb24ToGray8`).
-- **Neural ONNX (`Glacier.Onnx` `v2.0.0`)**: `0.253 ms` (`3,959.8 FPS`) steady-state inference via `VisionOnnxSession`.
+- **Hardware GPU Compute (`1920x1080`)**: verified live across **CUDA** (RTX 4060 `sm_89`: `0.044 ms` `Rgb24ToGray8`, `0.032 ms` `FusedNchw 640`), **Apple Silicon Metal 4** (Apple M6 `Apple11` UMA: `0.138 ms` / `14,988.1 MP/s` `rgb24_to_gray8`, `0.145 ms` / `14,300.7 MP/s` `resize_bilinear_u8`, `0.148 ms` / `13,996.6 MP/s` `sobel_u8`, `0.374 ms` / `5,552.55 MP/s` `fused_preprocess_nchw`, `0.475 ms` / `4,365.47 MP/s` `gaussian_blur_u8`), **AMD ROCm/HIP** (Radeon 890M `gfx1150`: `0.167 ms` `Rgb24ToGray8`, `0 B/op`), **Vulkan SPIR-V** (`0.090 ms` `Rgb24ToGray8`), and **Direct3D 12** (`0.321 ms` `Rgb24ToGray8`).
+- **Neural ONNX (`Glacier.Onnx` `v2.1.0`)**: `0.253 ms` (`3,959.8 FPS`) steady-state inference via `VisionOnnxSession`.

@@ -1,13 +1,11 @@
-# Hardware Benchmarks: Glacier.Vision v2.0.0
+# Hardware Benchmarks: Glacier.Vision v2.1.0
 
-All numbers below reflect direct Release measurements on this host using `Glacier.Vision.Benchmarks` with steady-state `GC.GetAllocatedBytesForCurrentThread()` tracking.
+All numbers below reflect direct Release measurements on physical hardware using `Glacier.Vision.Benchmarks` (with steady-state `GC.GetAllocatedBytesForCurrentThread()` tracking) and the Apple Silicon M6 hardware suite.
 
-## Test Environment
+## Test Environments
 
-- **Runtime:** `.NET 10.0.16` (Release, TieredPGO enabled)
-- **Operating System:** Microsoft Windows NT 10.0.26300.0 (24 logical processors)
-- **SIMD Capabilities:** `Vector512=True`, `Vector256=True`, `Vector128=True`
-- **GPUs Verified:** NVIDIA GeForce RTX 4060 Laptop GPU (`sm_89` CUDA + Vulkan) & AMD Radeon 890M Graphics (`RDNA 3.5 gfx1150` HIP + Direct3D 12)
+- **Windows 11 Workstation:** `.NET 10.0.16` (Release x64, TieredPGO), Microsoft Windows NT `10.0.26300.0` (24 logical processors, `Vector512=True`), NVIDIA GeForce RTX 4060 Laptop GPU (`sm_89` CUDA + Vulkan) & AMD Radeon 890M Graphics (`RDNA 3.5 gfx1150` HIP + Direct3D 12).
+- **Apple Silicon M6 Mac Mini:** `.NET 10.0.16` (Release Arm64), `macOS 27.3.0`, 12-core Apple M6 ARM64 (`AdvSimd.Arm64=True`), 12-core Apple M6 GPU (`MTLGPUFamilyApple11`, `SupportsMetal4=True`, `32 GiB` `MTLResourceStorageModeShared` UMA).
 - **Reproduction Command:**
 
 ```powershell
@@ -67,7 +65,17 @@ dotnet run --project benchmarks\Glacier.Vision.Benchmarks\Glacier.Vision.Benchma
 | **Vulkan SPIR-V** | NVIDIA GeForce RTX 4060 | `0.090 ms` (`11,152.4 FPS`) | `0.379 ms` (`2,638.0 FPS`) | `0.131 ms` (`7,614.4 FPS`) | `0.091 ms` (`10,985.4 FPS`) |
 | **Direct3D 12** | AMD Radeon 890M (`gfx1150`) | `0.321 ms` (`3,115.4 FPS`) | `0.851 ms` (`1,175.7 FPS`) | `0.247 ms` (`4,040.7 FPS`) | `0.320 ms` (`3,120.7 FPS`) |
 
-## Neural ONNX (`Glacier.Onnx` `v2.0.0` `VisionOnnxSession`)
+## Apple Silicon M6 Metal 4 Compute (`1920x1080`, `VisionGpuBackend.Metal`, Zero-Copy UMA)
+
+| Kernel | Shape | Warmup / Iters | Median Latency | Mean Latency | p95 Latency | Pixel Rate |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| `vision_rgb24_to_gray8` | `1920x1080` | 5 / 30 | **`0.138 ms`** (`0.1384 ms`) | `0.1587 ms` | `0.1670 ms` | **`14,988.1 MP/s`** |
+| `vision_resize_bilinear_u8` | `1920x1080 -> 1920x1080` | 5 / 30 | **`0.145 ms`** (`0.1450 ms`) | `0.1495 ms` | `0.1748 ms` | **`14,300.7 MP/s`** |
+| `vision_sobel_u8` | `1920x1080` | 5 / 30 | **`0.148 ms`** (`0.1482 ms`) | `0.1554 ms` | `0.2105 ms` | **`13,996.6 MP/s`** |
+| `vision_fused_preprocess_nchw` | `1920x1080 -> NCHW float` | 5 / 30 | **`0.374 ms`** (`0.3735 ms`) | `0.4037 ms` | `0.5421 ms` | **`5,552.55 MP/s`** |
+| `vision_gaussian_blur_u8` | `1920x1080` (`r=2`) | 5 / 30 | **`0.475 ms`** (`0.4750 ms`) | `0.5002 ms` | `0.5666 ms` | **`4,365.47 MP/s`** |
+
+## Neural ONNX (`Glacier.Onnx` `v2.1.0` `VisionOnnxSession`)
 
 | Pipeline | Mean Latency | Throughput (FPS) | Steady-State Alloc |
 | :--- | :---: | :---: | :---: |

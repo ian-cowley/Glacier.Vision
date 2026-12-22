@@ -1,6 +1,6 @@
 # Tutorial: Getting Started with Glacier.Vision
 
-This tutorial builds a working Computer Vision pipeline in pure C# `.NET 10` (`v2.0.1`, targeting `Glacier.Graphics 2.0.0`, `Glacier.Gpu 2.0.0`, `Glacier.Tensor 2.0.0`, and `Glacier.Onnx 2.0.0`) in under 10 minutes.
+This tutorial builds a working Computer Vision pipeline in pure C# `.NET 10` (`v2.1.0`, targeting `Glacier.Graphics 2.1.0`, `Glacier.Gpu 2.1.0`, `Glacier.Tensor 2.1.0`, and `Glacier.Onnx 2.1.0`) in under 10 minutes.
 
 ## Prerequisites
 
@@ -45,7 +45,7 @@ EdgeDetectors.Canny(gray.AsReadOnlyView(), edges.AsView(), lowThreshold: 45f, hi
 
 ## Step 4: Save the Output as PNG
 
-1. Pass `edges.AsReadOnlyView()` to `ImageCodecBridge.EncodePng` (backed by `Glacier.Graphics 2.0.0`).
+1. Pass `edges.AsReadOnlyView()` to `ImageCodecBridge.EncodePng` (backed by `Glacier.Graphics 2.1.0`).
 2. Write the returned byte array to `edges.png`.
 
 ```csharp

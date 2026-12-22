@@ -1,4 +1,4 @@
-# API Reference: Glacier.Vision (`v2.0.1`)
+# API Reference: Glacier.Vision (`v2.1.0`)
 
 ## `Glacier.Vision.Core`
 
@@ -51,15 +51,15 @@
 ## `Glacier.Vision.Enhance.HistogramOps` & `Glacier.Vision.Io`
 
 - `ComputeHistogram`, `ComputeRgbHistogram`, `ComputeStats`, `EqualizeHistogram`, `Clahe`.
-- `ImageCodecBridge` (`Glacier.Graphics 2.0.0`): `DecodeAuto`, BMP/PNM/PNG, `JpegEncoder`, zero-copy `DecodeJpeg(ReadOnlyMemory<byte>)`, `EncodeWebP`/`DecodeWebP`.
+- `ImageCodecBridge` (`Glacier.Graphics 2.1.0`): `DecodeAuto`, BMP/PNM/PNG, `JpegEncoder`, zero-copy `DecodeJpeg(ReadOnlyMemory<byte>)`, `EncodeWebP`/`DecodeWebP`.
 - `ProceduralPatterns`: `CreateCheckerboard`, `CreateGeometricShapes`, `CreateSyntheticScene`, `CreateNoisyGradient`, `CreateShiftedPair`.
 
-## `Glacier.Vision.Gpu` (`Glacier.Gpu 2.0.0`, `Glacier.Tensor 2.0.0`)
+## `Glacier.Vision.Gpu` (`Glacier.Gpu 2.1.0`, `Glacier.Tensor 2.1.0`)
 
-- `VisionGpuContext`: Multi-vendor compute context supporting NVIDIA CUDA PTX, AMD ROCm/HIP COv5 HSACO, Vulkan SPIR-V 1.0, and Direct3D 12 HLSL (throws `PlatformNotSupportedException` when requested hardware is absent).
-- `GpuImageBuffer<T>` & `GpuVisionOps`: VRAM-resident image buffers with zero-copy `AsDeviceTensor()` (`DeviceResidentTensor<T>`) and device kernels (`Rgb24ToGray8`, `FusedPreprocessToTensor`, `GaussianBlur`, `Sobel`, `ResizeBilinear`, `BoxMorphology`, `BinaryThreshold`).
+- `VisionGpuContext`: Multi-vendor compute context supporting NVIDIA CUDA PTX, AMD ROCm/HIP COv5 HSACO, Vulkan SPIR-V 1.0, Direct3D 12 HLSL, and Apple Silicon Metal 4 MSL (throws `PlatformNotSupportedException` when requested hardware is absent).
+- `GpuImageBuffer<T>` & `GpuVisionOps`: VRAM / Shared-UMA resident image buffers with zero-copy `AsDeviceTensor()` (`DeviceResidentTensor<T>`) and device kernels (`Rgb24ToGray8`, `FusedPreprocessToTensor`, `GaussianBlur`, `Sobel`, `ResizeBilinear`, `BoxMorphology`, `BinaryThreshold`).
 
-## `Glacier.Vision.Neural` (`Glacier.Onnx 2.0.0`, `Glacier.Onnx.Gpu`)
+## `Glacier.Vision.Neural` (`Glacier.Onnx 2.1.0`, `Glacier.Onnx.Gpu`)
 
 - `VisionOnnxSession`: Pooled `GraphSession` + `ExecutionWorkspace` + `RuntimeTensorView` ONNX vision host.
 - Prebuilt pipelines: `ObjectDetector` (YOLO / RT-DETR), `InstanceSegmenter` (YOLO-Seg / FastSAM / SAM2), `ImageEmbedder` (DINOv2 / CLIP), `MonocularDepthEstimator` (Depth Anything V2 / MiDaS), `RaftFlowEstimator`, and `PaddleOcrPipeline`.
