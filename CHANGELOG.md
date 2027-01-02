@@ -2,6 +2,16 @@
 
 All notable changes to `Glacier.Vision` are documented in this file.
 
+## [2.3.0] — 2026-12-31
+
+### Performance (`PR #38`)
+- Zero-alloc SIMD `ScreenDiffTileDetector` fast path (`93.5x` faster: `0.249 ms` / `0.224 ms` SIMD `tol=3` at `1080p`), `ScreenDiffTelemetry`, and 64-bit FNV-1a `ComputeRegionHashBgra32`.
+
+## [2.2.0] — 2026-12-30
+
+### Added (`PR #36`)
+- SIMD-accelerated BGRA32 `ScreenDiffTileDetector` (dirty-tile bounding boxes, horizontal run merging, and skip ratio) for FlashCUA AI-driven UI screenshot deduplication.
+
 ## [2.1.0] — 2026-12-21
 
 ### Added
